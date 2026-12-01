@@ -34,7 +34,7 @@ async function newPage(browser, opts = {}) {
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/^\[tts\]|ERR_TUNNEL|ERR_FAILED|net::/.test(m.text()) && errors.push(m.text()));
   const top = () => page.locator('#app > .screen').last();
   const depth = () => page.locator('#app > .screen').count();
   const settle = () => sleep(750);
@@ -1322,6 +1322,42 @@ try {
     await settle();
     ok((await depth()) === 1, 'パソコン: 設定の戻るボタンをクリックして戻れる');
     ok(errors.length === 0, `パソコン: コンソールエラーなし ${errors.join(' / ')}`);
+    await page.context().close();
+  }
+
+  // ---------- AI 音声（kokoro）が使えないときは端末の声で読む ----------
+  {
+    const { page, top, settle } = await newPage(browser);
+    // モデルのダウンロードは試験では行わない（Hugging Face への通信を止める → 失敗して端末の声へ）
+    await page.route(/huggingface\.co|hf\.co/, (r) => r.abort());
+    await page.addInitScript(() => {
+      window.__spoken = [];
+      speechSynthesis.speak = (u) => {
+        window.__spoken.push(u.text);
+        setTimeout(() => u.onend?.(), 30);
+      };
+    });
+    await page.goto(URL);
+    await page.evaluate(() => localStorage.setItem('eq.settings.v2', JSON.stringify({ activeMode: 'custom', modes: { custom: { words: [{ id: 'a', en: 'deadline', ja: '締め切り', added: 1 }] } } })));
+    await page.reload();
+    await page.waitForSelector('button.start');
+    await page.getByRole('button', { name: '単語リスト' }).tap();
+    await settle();
+    await top().locator('.sp').first().tap();
+    await sleep(100);
+    ok((await top().locator('.sp.tts-wait').count()) === 1, 'AI 音声: 準備中は読み上げボタンに進み具合が出て押せない');
+    let spoken = [];
+    for (let i = 0; i < 60 && !spoken.length; i++) {
+      await sleep(250);
+      spoken = await page.evaluate(() => window.__spoken);
+    }
+    ok(spoken.includes('deadline'), `AI 音声: モデルを読み込めなければ端末の声で読む（${spoken.join(', ')}）`);
+    ok((await top().locator('.sp.tts-wait').count()) === 0, 'AI 音声: 失敗したあとはボタンが元に戻る');
+    await top().locator('button.back').tap();
+    await settle();
+    await page.getByRole('button', { name: '設定' }).tap();
+    await settle();
+    ok((await top().getByText('読み上げの声').count()) > 0 && /使えませんでした/.test((await top().locator('.st').first().textContent()) ?? ''), '設定: AI 音声の状態（使えなかった）が分かる');
     await page.context().close();
   }
 
