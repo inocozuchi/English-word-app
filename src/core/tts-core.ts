@@ -1,0 +1,208 @@
+// 読み上げのしくみ（UI・ブラウザに依存しない部分。tests/tts.test.ts で偽のエンジンを使って試す）。
+//   ・AI 音声（kokoro）を使う設定なら、モデルを読み込んで生成して鳴らす。読み込み・生成に失敗したら端末の声（Web Speech）で読む。
+//   ・直近に生成した音声は覚えておき（LRU）、同じ英文・同じ声・同じ速さならすぐ鳴らす。
+//   ・新しく読む・止めると、前の読み上げの onend を1回だけ呼ぶ（Web Speech の cancel と同じふるまい）。
+
+export type TtsStatus = 'idle' | 'loading' | 'ready' | 'error';
+
+export interface Clip {
+  audio: Float32Array;
+  rate: number;
+}
+export interface EngineLike {
+  device: string;
+  generate(text: string, voice: string, speed: number): Promise<Clip>;
+}
+export interface Playing {
+  stop(): void;
+}
+export interface TtsDeps {
+  /** AI 音声を使うか（設定・対応環境） */
+  useAi(): boolean;
+  loadEngine(onProgress: (p: number) => void): Promise<EngineLike>;
+  /** 鳴らす（終わったら onend） */
+  play(clip: Clip, onend: () => void): Playing;
+  /** 鳴らす準備（ユーザーの操作の中で呼ぶ。iOS の音の制限を外す） */
+  unlock(): void;
+  webSpeak(text: string, onend?: () => void, opts?: { rate?: number; langs?: readonly string[] }): void;
+  webStop(): void;
+  /** 状態が変わったとき（画面の表示用） */
+  onState(s: { status: TtsStatus; progress: number; device: string; error: string; waiting: boolean }): void;
+  log(msg: string, e: unknown): void;
+}
+
+export interface SpeakOpts {
+  rate?: number;
+  langs?: readonly string[];
+  /** 声（kokoro の voice id）。省略時は langs から（イギリス・NZ・オーストラリアの英語は bf_emma、ほかは af_heart） */
+  voice?: string;
+}
+
+export const CACHE_SIZE = 30;
+
+/** langs（優先する言語）と設定の声から、kokoro の声を選ぶ */
+export function voiceFor(setting: string, langs?: readonly string[]): string {
+  if (setting && setting !== 'auto') return setting;
+  return langs?.[0] && /^en-(gb|nz|au)$/i.test(langs[0]) ? 'bf_emma' : 'af_heart';
+}
+
+export class TtsCore {
+  private engine: Promise<EngineLike> | null = null;
+  private failed = false;
+  private seq = 0;
+  private current: Playing | null = null;
+  private pendingEnd: (() => void) | null = null;
+  private cache = new Map<string, Clip>();
+  status: TtsStatus = 'idle';
+  progress = 0;
+  device = '';
+  error = '';
+  /** 読み込みを待っている読み上げがある（ボタンに「準備中」を出す） */
+  waiting = false;
+
+  constructor(private d: TtsDeps) {}
+
+  private emit() {
+    this.d.onState({ status: this.status, progress: this.progress, device: this.device, error: this.error, waiting: this.waiting });
+  }
+
+  /** モデルを読み込む（読み込み中・済みならそれを返す）。失敗したらこの起動のあいだは AI 音声を使わない */
+  ensure(): Promise<EngineLike> {
+    if (this.engine) return this.engine;
+    this.status = 'loading';
+    this.progress = 0;
+    this.error = '';
+    this.emit();
+    this.engine = this.d
+      .loadEngine((p) => {
+        this.progress = p;
+        this.emit();
+      })
+      .then((e) => {
+        this.status = 'ready';
+        this.progress = 1;
+        this.device = e.device;
+        this.emit();
+        return e;
+      })
+      .catch((err) => {
+        this.failed = true;
+        this.engine = null;
+        this.status = 'error';
+        this.error = String((err as Error)?.message ?? err).slice(0, 160);
+        this.emit();
+        throw err;
+      });
+    return this.engine;
+  }
+  /** 失敗のあと、もう一度読み込めるようにする（設定の「もう一度」） */
+  reset() {
+    this.failed = false;
+    this.engine = null;
+    this.status = 'idle';
+    this.error = '';
+    this.emit();
+  }
+  get aiActive() {
+    return this.d.useAi() && !this.failed;
+  }
+
+  private key(text: string, voice: string, speed: number) {
+    return `${voice}|${speed.toFixed(2)}|${text}`;
+  }
+  private remember(k: string, c: Clip) {
+    this.cache.delete(k);
+    this.cache.set(k, c);
+    while (this.cache.size > CACHE_SIZE) this.cache.delete(this.cache.keys().next().value!);
+  }
+  cached(text: string, voice: string, speed: number) {
+    return this.cache.has(this.key(text, voice, speed));
+  }
+
+  /** 前の読み上げを止め、その onend を呼ぶ */
+  private interrupt() {
+    this.seq++;
+    this.current?.stop();
+    this.current = null;
+    this.d.webStop();
+    const f = this.pendingEnd;
+    this.pendingEnd = null;
+    if (this.waiting) {
+      this.waiting = false;
+      this.emit();
+    }
+    f?.();
+  }
+
+  speak(text: string, onend?: () => void, opts: SpeakOpts & { voiceSetting?: string } = {}) {
+    if (!text) return;
+    this.interrupt();
+    if (!this.aiActive) return this.d.webSpeak(text, onend, opts);
+    this.d.unlock();
+    const token = this.seq;
+    const voice = opts.voice ?? voiceFor(opts.voiceSetting ?? 'auto', opts.langs);
+    const speed = opts.rate ?? 0.95;
+    const k = this.key(text, voice, speed);
+    let ended = false;
+    const end = () => {
+      if (ended) return;
+      ended = true;
+      if (this.pendingEnd === end) this.pendingEnd = null;
+      onend?.();
+    };
+    this.pendingEnd = end;
+    const start = (c: Clip) => {
+      if (token !== this.seq) return;
+      this.current = this.d.play(c, () => {
+        if (token === this.seq) this.current = null;
+        end();
+      });
+    };
+    const hit = this.cache.get(k);
+    if (hit) {
+      this.remember(k, hit);
+      return start(hit);
+    }
+    if (this.status !== 'ready') {
+      this.waiting = true;
+      this.emit();
+    }
+    this.ensure()
+      .then((e) => e.generate(text, voice, speed))
+      .then((c) => {
+        this.remember(k, c);
+        if (token !== this.seq) return;
+        if (this.waiting) {
+          this.waiting = false;
+          this.emit();
+        }
+        start(c);
+      })
+      .catch((err) => {
+        this.d.log('[tts] AI 音声で読めなかったので、端末の声で読みます', err);
+        if (token !== this.seq) return;
+        this.waiting = false;
+        this.emit();
+        // 端末の声で続ける（onend はそちらで呼ばれる）
+        this.pendingEnd = null;
+        this.d.webSpeak(text, () => end(), opts);
+      });
+  }
+
+  /** 先に作っておく（読み込み済みのときだけ。ダウンロードは始めない） */
+  prefetch(text: string, opts: SpeakOpts & { voiceSetting?: string } = {}) {
+    if (!text || !this.aiActive || this.status !== 'ready' || !this.engine) return;
+    const voice = opts.voice ?? voiceFor(opts.voiceSetting ?? 'auto', opts.langs);
+    const speed = opts.rate ?? 0.95;
+    const k = this.key(text, voice, speed);
+    if (this.cache.has(k)) return;
+    this.engine
+      .then((e) => e.generate(text, voice, speed))
+      .then((c) => this.remember(k, c))
+      .catch(() => {});
+  }
+
+  stop() {
+    this.interrupt();
+  }
+}

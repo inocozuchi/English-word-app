@@ -1,0 +1,142 @@
+import { describe, it, expect, vi } from 'vitest';
+import { TtsCore, voiceFor, CACHE_SIZE, type TtsDeps, type Clip } from '../src/core/tts-core.ts';
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+function setup(over: Partial<TtsDeps> = {}) {
+  const played: { clip: Clip; end: () => void; stopped: boolean }[] = [];
+  const web: string[] = [];
+  const gen = vi.fn(async (text: string, voice: string, speed: number) => ({ audio: new Float32Array([text.length, speed]), rate: 24000, voice }) as Clip);
+  let loads = 0;
+  const states: string[] = [];
+  const d: TtsDeps = {
+    useAi: () => true,
+    loadEngine: async (onProgress) => {
+      loads++;
+      onProgress(0.5);
+      return { device: 'wasm', generate: gen };
+    },
+    play: (clip, end) => {
+      const p = { clip, end, stopped: false };
+      played.push(p);
+      return { stop: () => (p.stopped = true) };
+    },
+    unlock: () => {},
+    webSpeak: (t, onend) => {
+      web.push(t);
+      onend?.();
+    },
+    webStop: () => {},
+    onState: (s) => states.push(s.status),
+    log: () => {},
+    ...over,
+  };
+  const core = new TtsCore(d);
+  return { core, played, web, gen, states, loads: () => loads };
+}
+
+describe('読み上げ（AI 音声と予備の端末の声）', () => {
+  it('声: 設定がなければ、イギリス・NZ 英語は Emma、ほかは Heart', () => {
+    expect(voiceFor('auto', ['en-NZ', 'en-GB', 'en'])).toBe('bf_emma');
+    expect(voiceFor('auto', ['en-US'])).toBe('af_heart');
+    expect(voiceFor('auto')).toBe('af_heart');
+    expect(voiceFor('am_adam', ['en-NZ'])).toBe('am_adam');
+  });
+  it('初回はモデルを読み込んで（準備中→準備完了）生成して鳴らし、同じ英文は生成しなおさない', async () => {
+    const { core, played, gen, states, loads } = setup();
+    const end = vi.fn();
+    core.speak('Hello there.', end, { rate: 1 });
+    expect(core.waiting).toBe(true);
+    await flush();
+    await flush();
+    expect(states).toContain('loading');
+    expect(core.status).toBe('ready');
+    expect(played).toHaveLength(1);
+    played[0].end();
+    expect(end).toHaveBeenCalledTimes(1);
+    core.speak('Hello there.', undefined, { rate: 1 });
+    expect(played).toHaveLength(2); // すぐ鳴る（覚えている）
+    expect(gen).toHaveBeenCalledTimes(1);
+    expect(loads()).toBe(1);
+  });
+  it('速さ・声が違えば別に作る。覚えておくのは直近の決まった数だけ', async () => {
+    const { core, gen } = setup();
+    core.speak('a', undefined, { rate: 1 });
+    await flush();
+    await flush();
+    core.speak('a', undefined, { rate: 0.75 });
+    await flush();
+    expect(gen).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < CACHE_SIZE + 5; i++) {
+      core.speak('t' + i, undefined, { rate: 1 });
+      await flush();
+    }
+    expect(core.cached('a', 'af_heart', 1)).toBe(false);
+    expect(core.cached('t' + (CACHE_SIZE + 4), 'af_heart', 1)).toBe(true);
+  });
+  it('止める・次を読むと、前の読み上げを止めて onend を1回だけ呼ぶ', async () => {
+    const { core, played } = setup();
+    const end1 = vi.fn();
+    core.speak('one', end1);
+    await flush();
+    await flush();
+    core.speak('two');
+    expect(played[0].stopped).toBe(true);
+    expect(end1).toHaveBeenCalledTimes(1);
+    played[0].end(); // 止めたあとの終わりの知らせでは呼ばない
+    expect(end1).toHaveBeenCalledTimes(1);
+  });
+  it('生成中に止めたら鳴らさない', async () => {
+    const { core, played } = setup();
+    const end = vi.fn();
+    core.speak('late', end);
+    core.stop();
+    expect(end).toHaveBeenCalledTimes(1);
+    await flush();
+    await flush();
+    expect(played).toHaveLength(0);
+  });
+  it('モデルを読み込めなければ端末の声で読み、その後も端末の声（もう一度読み込むこともできる）', async () => {
+    const { core, web, played, states } = setup({ loadEngine: async () => Promise.reject(new Error('offline')) });
+    const end = vi.fn();
+    core.speak('fallback', end);
+    await flush();
+    await flush();
+    expect(web).toEqual(['fallback']);
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(states.at(-1)).toBe('error');
+    core.speak('again');
+    expect(web).toEqual(['fallback', 'again']);
+    expect(played).toHaveLength(0);
+    core.reset();
+    expect(core.aiActive).toBe(true);
+  });
+  it('生成に失敗したときもその英文は端末の声で読む', async () => {
+    const { core, web } = setup();
+    const bad = setup({
+      loadEngine: async () => ({ device: 'wasm', generate: async () => Promise.reject(new Error('boom')) }),
+    });
+    bad.core.speak('x');
+    await flush();
+    await flush();
+    expect(bad.web).toEqual(['x']);
+    expect(web).toEqual([]);
+    void core;
+  });
+  it('端末の声を選んでいるときはモデルを読み込まない', async () => {
+    const { core, web, loads } = setup({ useAi: () => false });
+    core.speak('system');
+    await flush();
+    expect(web).toEqual(['system']);
+    expect(loads()).toBe(0);
+  });
+  it('先に作る（読み込み済みのときだけ。ダウンロードは始めない）', async () => {
+    const { core, gen, loads } = setup();
+    core.prefetch('next one');
+    expect(loads()).toBe(0);
+    await core.ensure();
+    core.prefetch('next one');
+    await flush();
+    expect(gen).toHaveBeenCalledTimes(1);
+    expect(core.cached('next one', 'af_heart', 0.95)).toBe(true);
+  });
+});
