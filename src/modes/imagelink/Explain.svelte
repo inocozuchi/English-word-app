@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import type { IlQuestion } from './quiz.ts';
   import { speakText } from './quiz.ts';
-  import { speak } from '../../core/speech.ts';
+  import { speak } from '../../core/tts.svelte.ts';
   import { autoSpeakOn } from './autoSpeak.ts';
   import AnswerBlock from './AnswerBlock.svelte';
 

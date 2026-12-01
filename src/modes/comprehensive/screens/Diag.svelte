@@ -6,7 +6,7 @@
   import Page from '../../../components/Page.svelte';
   import PageHero from '../../../components/PageHero.svelte';
   import { haptic } from '../../../core/haptics.ts';
-  import { canSpeak, speak, stopSpeaking } from '../../../core/speech.ts';
+  import { canSpeak, speak, stopSpeaking } from '../../../core/tts.svelte.ts';
   import { modeSettings } from '../../../core/store.svelte.ts';
   import { compMode } from '../mode.ts';
   import { VOICE_LANGS } from '../settings.ts';

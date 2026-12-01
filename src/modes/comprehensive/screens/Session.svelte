@@ -16,7 +16,8 @@
   import { createRng, shuffle } from '../../../core/rng.ts';
   import { reviewOrder } from '../../../core/review.ts';
   import { haptic } from '../../../core/haptics.ts';
-  import { stopSpeaking } from '../../../core/speech.ts';
+  import { stopSpeaking, prefetchSpeech } from '../../../core/tts.svelte.ts';
+  import { VOICE_LANGS } from '../settings.ts';
   import { reducedMotion } from '../../../core/spring.ts';
   import { loadReports, saveReports, addReport, type ReportReason } from '../../../core/reports.ts';
   import { compMode } from '../mode.ts';
@@ -128,6 +129,14 @@
 
   const task = $derived(s && !s.finished ? s.tasks[s.cursor] : undefined);
   const q = $derived(task?.qid && ix ? ix.q.get(task.qid) : undefined);
+  // AI 音声: 今と次の聞き取りの英文を先に作っておく（モデルを読み込み済みのときだけ。押してすぐ鳴る）
+  $effect(() => {
+    if (!s || !ix || !store.settings.audio) return;
+    for (const t of s.tasks.slice(s.cursor, s.cursor + 2)) {
+      const nq = t.qid ? ix.q.get(t.qid) : undefined;
+      if (nq?.audioText) prefetchSpeech(nq.audioText, { rate: settings.rate, langs: VOICE_LANGS });
+    }
+  });
   const done = $derived(s ? Object.keys(s.results).length : 0);
   const total = $derived(s?.tasks.length ?? 0);
   const prevStage = $derived(s && s.cursor > 0 ? s.tasks[s.cursor - 1]?.stage : undefined);

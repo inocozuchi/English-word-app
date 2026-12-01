@@ -5,7 +5,7 @@
   import type { Scenario } from '../types.ts';
   import type { ConvState } from '../session.ts';
   import Speak from './Speak.svelte';
-  import { speak } from '../../../core/speech.ts';
+  import { speak } from '../../../core/tts.svelte.ts';
   import { modeSettings, store } from '../../../core/store.svelte.ts';
   import { compMode } from '../mode.ts';
   import { VOICE_LANGS } from '../settings.ts';

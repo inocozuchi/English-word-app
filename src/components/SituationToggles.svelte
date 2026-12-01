@@ -6,7 +6,7 @@
   import Segmented from './Segmented.svelte';
   import { store, updateSettings } from '../core/store.svelte.ts';
   import type { TypingMode } from '../core/storage.ts';
-  import { stopSpeaking } from '../core/speech.ts';
+  import { stopSpeaking } from '../core/tts.svelte.ts';
 
   let { compact = false }: { compact?: boolean } = $props();
   const s = $derived(store.settings);

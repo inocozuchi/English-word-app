@@ -5,7 +5,7 @@
   import type { CompIndex } from '../course.ts';
   import ItemInfo from './ItemInfo.svelte';
   import Visual from './Visual.svelte';
-  import { speak } from '../../../core/speech.ts';
+  import { speak } from '../../../core/tts.svelte.ts';
   import { modeSettings, store } from '../../../core/store.svelte.ts';
   import { compMode } from '../mode.ts';
   import { VOICE_LANGS } from '../settings.ts';

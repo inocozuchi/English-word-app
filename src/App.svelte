@@ -9,6 +9,7 @@
   import Stats from './screens/Stats.svelte';
   import ReviewList from './screens/ReviewList.svelte';
   import { overlay } from './core/overlay.svelte.ts';
+  import TtsStatus from './components/TtsStatus.svelte';
 
   // 画面の登録: 共通の画面 + 各デッキの画面（'ety/word' など）
   const SCREENS: Record<string, Component<any>> = {
@@ -63,6 +64,8 @@
 </script>
 
 <svelte:window onkeydown={onkey} {onmouseup} />
+
+<TtsStatus />
 
 {#each router.stack as e, i (e.id)}
   {@const depth = router.stack.length - 1 - i}

@@ -6,6 +6,7 @@
   import SliderRow from '../components/SliderRow.svelte';
   import SituationToggles from '../components/SituationToggles.svelte';
   import SyncSection from '../sync/SyncSection.svelte';
+  import VoiceSettings from '../components/VoiceSettings.svelte';
   import { CHOICE_KEYS } from '../core/keys.ts';
   import { store, updateSettings, replaceAll, activeMode, modes, switchMode, timingOf, updateTiming, allProgress } from '../core/store.svelte.ts';
   import { LIMITS, exportData, parseImport, DEFAULT_SETTINGS, emptyProgress } from '../core/storage.ts';
@@ -161,6 +162,9 @@
     </div>
   </div>
 
+
+  <h2 class="ui-h2">読み上げの声</h2>
+  <VoiceSettings />
 
   <h2 class="ui-h2">表示と操作</h2>
   <div class="ui-group">

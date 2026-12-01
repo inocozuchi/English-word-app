@@ -449,3 +449,22 @@ textarea:focus-visible {
     transform: none !important;
   }
 }
+
+/* ---------- AI 音声の準備中（読み上げボタン） ----------
+   押せない状態にして、ボタンのまわりに進み具合（--tp = 0〜1）の輪を出す */
+.tts-wait {
+  position: relative;
+  opacity: 0.55;
+  cursor: progress;
+}
+.tts-wait::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border-radius: 999px;
+  background: conic-gradient(var(--accent) calc(var(--tp, 0) * 360deg), transparent 0);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+  pointer-events: none;
+}

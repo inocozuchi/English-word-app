@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { store } from '../../core/store.svelte.ts';
   // 総合英語の設定: 1日の学習時間（保存して毎日聞かない）・カナと訳・読み上げの速さと声・報告した問題
   import Segmented from '../../components/Segmented.svelte';
   import Toggle from '../../components/Toggle.svelte';
   import ReportsGroup from '../../components/ReportsGroup.svelte';
   import { modeSettings, updateModeSettings } from '../../core/store.svelte.ts';
-  import { canSpeak, pickVoice, englishVoices, onVoicesChanged, speak } from '../../core/speech.ts';
+  import { canSpeak, pickVoice, englishVoices, onVoicesChanged, speak } from '../../core/tts.svelte.ts';
   import { compMode } from './mode.ts';
   import { MINUTES, RATES, VOICE_LANGS } from './settings.ts';
   import { comp } from './state.svelte.ts';
@@ -66,10 +67,11 @@
     <div class="ui-line"><span>使う声</span>{#if canSpeak()}<button class="test" onclick={() => speak('Kia ora! Welcome to New Zealand.', undefined, { rate: s.rate, langs: VOICE_LANGS })}>試しに聞く</button>{/if}</div>
     <span class="ui-hint">
       {#if !canSpeak()}この端末では音声を使えません。聞き取りは文字で確認します。
+      {:else if store.settings.ttsEngine === 'kokoro'}AI 音声（設定の「読み上げの声」）。声が「自動」ならイギリス英語の Emma で読みます。端末の声は AI 音声が使えないときの予備です{#if voice}（{voice}）{/if}
       {:else if voice}{voice}（英語の声 {count} 種類。ニュージーランド → イギリス → ほかの英語の順に選びます）
       {:else}英語の声が見つかりません（端末の設定で英語の音声を追加すると使えます）{/if}
     </span>
-    <span class="ui-hint">合成音声は端末によって訛りや自然な音のつながりを再現できません。発音の自動採点・録音はしません。音声はオフラインでは使えないことがあります。</span>
+    <span class="ui-hint">合成音声は訛りや自然な音のつながりを完全には再現できません。発音の自動採点・録音はしません。AI 音声は一度ダウンロードすればオフラインでも使えます。</span>
   </div>
 </div>
 

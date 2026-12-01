@@ -7,7 +7,7 @@
   import Icon from '../../../components/Icon.svelte';
   import { store } from '../../../core/store.svelte.ts';
   import { haptic } from '../../../core/haptics.ts';
-  import { canSpeak, speak } from '../../../core/speech.ts';
+  import { canSpeak, speak, ttsBusy, tts } from '../../../core/tts.svelte.ts';
   import { router } from '../../../core/router.svelte.ts';
   import { normalizeCustomSettings, parseBulk, normWord, MODE_ID, MIN_WORDS } from '../quiz.ts';
   import { addWords, updateWord, removeWord } from '../words.ts';
@@ -180,7 +180,7 @@
           <button class="row press" onclick={() => startEdit(w.id)}>
             <span class="main"><span class="t en">{w.en}</span><span class="s">{w.ja}</span>{#if w.ex}<span class="x en">{w.ex}</span>{/if}</span>
             {#if status(w.id)}<span class="st" class:bad={status(w.id) === 'まちがえた'} class:good={status(w.id) === '覚えた'}>{status(w.id)}</span>{/if}
-            {#if canSpeak() && store.settings.audio}<span class="sp" role="button" tabindex="-1" aria-label="読み上げ" onclick={(e) => { e.stopPropagation(); speak(w.en, undefined, { langs: ['en-NZ', 'en-GB', 'en'] }); }} onkeydown={() => {}}><Icon name="speaker" size={16} /></span>{/if}
+            {#if canSpeak() && store.settings.audio}<span class="sp" class:tts-wait={ttsBusy()} style:--tp={tts.progress} role="button" tabindex="-1" aria-label="読み上げ" aria-disabled={ttsBusy()} onclick={(e) => { e.stopPropagation(); if (!ttsBusy()) speak(w.en, undefined, { langs: ['en-NZ', 'en-GB', 'en'] }); }} onkeydown={() => {}}><Icon name="speaker" size={16} /></span>{/if}
           </button>
         {/if}
       </li>

@@ -13,7 +13,7 @@
   import type { InteractResult } from '../../core/mode.ts';
   import type { IlQuestion } from './quiz.ts';
   import { checkOrder, checkShort, speakText } from './quiz.ts';
-  import { speak } from '../../core/speech.ts';
+  import { speak } from '../../core/tts.svelte.ts';
   import { haptic } from '../../core/haptics.ts';
   import { store } from '../../core/store.svelte.ts';
   import { spring, SPRINGS, reducedMotion } from '../../core/spring.ts';

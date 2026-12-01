@@ -9,7 +9,7 @@
   import type { CompIndex } from '../course.ts';
   import type { Result } from '../session.ts';
   import { autoGrade, isOpenKind, wordDiff, hintFor, normalize } from '../grade.ts';
-  import { canSpeak, englishVoices, speak, onVoicesChanged } from '../../../core/speech.ts';
+  import { canSpeak, englishVoices, speak, onVoicesChanged, aiSupported, canWebSpeak } from '../../../core/tts.svelte.ts';
   import { modeSettings, updateModeSettings } from '../../../core/store.svelte.ts';
   import { haptic } from '../../../core/haptics.ts';
   import { stagger } from '../../../core/transitions.ts';
@@ -82,7 +82,8 @@
       }
     };
     document.addEventListener('visibilitychange', vis);
-    const check = () => (voiceOk = canSpeak() && (englishVoices().length > 0 || speechSynthesis.getVoices().length === 0));
+    // AI 音声を使うならいつでも読める。端末の声だけなら英語の声があるか
+    const check = () => (voiceOk = canSpeak() && ((store.settings.ttsEngine === 'kokoro' && aiSupported()) || englishVoices().length > 0 || !canWebSpeak() || speechSynthesis.getVoices().length === 0));
     check();
     const off = onVoicesChanged(check);
     if (isAudio && phase === 'ask' && s.autoPlay && store.settings.audio && q.audioText && canSpeak()) setTimeout(play, 350);
