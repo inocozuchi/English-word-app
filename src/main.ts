@@ -6,6 +6,7 @@ import { loadData } from './core/store.svelte.ts';
 import { requestPersist } from './core/storage.ts';
 import { boot } from './core/boot.ts';
 import { initSync } from './sync/sync.svelte.ts';
+import { initTts } from './core/tts.svelte.ts';
 
 // 単語データ（別チャンク）を最初に読み込み始める
 loadData();
@@ -21,6 +22,8 @@ mount(App, { target: document.getElementById('app')! });
 boot();
 // 複数端末の同期（設定したときだけ。通信できなくても何もしない）
 initSync();
+// AI 音声のモデルが保存済みなら裏で読み込んでおく
+initTts();
 
 requestPersist();
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

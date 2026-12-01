@@ -32,6 +32,12 @@ export interface Settings {
   choiceKeys: 'asdf' | 'jkl' | 'qwer' | 'num';
   /** スペースキーでも次へ進む */
   spaceNext: boolean;
+  /** 読み上げの声: kokoro = AI 音声（ブラウザ内で生成）/ system = 端末の声（Web Speech） */
+  ttsEngine: 'kokoro' | 'system';
+  /** AI 音声の声（auto = モードに合わせる） */
+  ttsVoice: string;
+  /** AI 音声の計算: auto = WebGPU が使えれば WebGPU / wasm = いつも wasm */
+  ttsDevice: 'auto' | 'wasm';
   /** モードごとの設定（秒数 advanceOkSec / advanceNgSec / answerSec と、各モードの出題範囲など）。旧 advanceSec は両方の初期値として読む */
   modes: Record<string, any>;
 }
@@ -53,6 +59,9 @@ export const DEFAULT_SETTINGS: Settings = {
   selfGrade: true,
   choiceKeys: 'asdf',
   spaceNext: true,
+  ttsEngine: 'kokoro',
+  ttsVoice: 'auto',
+  ttsDevice: 'auto',
   modes: {},
 };
 
@@ -146,6 +155,9 @@ export function normalizeSettings(raw: any): Settings {
     selfGrade: typeof s.selfGrade === 'boolean' ? s.selfGrade : d.selfGrade,
     choiceKeys: ['asdf', 'jkl', 'qwer', 'num'].includes(s.choiceKeys) ? s.choiceKeys : d.choiceKeys,
     spaceNext: typeof s.spaceNext === 'boolean' ? s.spaceNext : d.spaceNext,
+    ttsEngine: s.ttsEngine === 'system' ? 'system' : 'kokoro',
+    ttsVoice: typeof s.ttsVoice === 'string' && /^(auto|[ab][fm]_[a-z]+)$/.test(s.ttsVoice) ? s.ttsVoice : d.ttsVoice,
+    ttsDevice: s.ttsDevice === 'wasm' ? 'wasm' : 'auto',
     modes,
   };
 }
