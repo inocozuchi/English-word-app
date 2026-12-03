@@ -233,14 +233,17 @@ src/
   めくっている途中も入ってくるカードは押せて、押した選択肢はめくり終わったらすぐ回答にする（`pendingChoice`）。
 - **読み上げ（AI 音声）**: 入り口は `core/tts.svelte.ts`（`speak` / `stopSpeaking` / `canSpeak` / `prefetchSpeech`。どの画面もここを使う）。仕組みは `core/tts-core.ts`（UI に依存しない。tests/tts.test.ts）。
   既定は **kokoro-js**（`onnx-community/Kokoro-82M-v1.0-ONNX`、`dtype: 'q8'` 約90MB、ブラウザの中で生成。`core/kokoro.ts` は使うときだけ読む別チャンク）。
-  WebGPU が使えれば webgpu・だめなら wasm（設定「計算のしかた」で WASM のみにもできる）。声は設定（自動＝アメリカ英語のモードは af_heart、en-GB/NZ を優先するモード＝総合英語は bf_emma。ほかに af_bella・am_michael・am_adam・bm_george）。
+  既定は WASM（安定。複数スレッドで失敗したら1スレッドでやり直す）。設定「計算のしかた」で WebGPU を試せる（作った音声が無音・NaN なら `audible` で失敗にし、その起動中は WASM に戻す）。声は設定（自動＝アメリカ英語のモードは af_heart、en-GB/NZ を優先するモード＝総合英語は bf_emma。ほかに af_bella・am_michael・am_adam・bm_george）。
   速さは今までの rate をそのまま speed に。直近30件の音声をメモリに覚え（同じ英文・声・速さはすぐ鳴る）、総合英語は次の聞き取りを先に作る（読み込み済みのときだけ）。
   初回はモデルをダウンロード（初めて読もうとしたとき、または設定の「先にダウンロード」）。その間、読み上げボタンは押せず進み具合の輪（`.tts-wait`）、画面の下に「音声モデルを準備中… %」（`TtsStatus`）。
   モデルは transformers.js が Cache API（transformers-cache）、声は kokoro-voices に保存し、2回目からはダウンロードしない。保存済みなら起動の2.5秒後に裏で読み込む（`initTts`）。
   ONNX Runtime の wasm と .mjs はアプリと一緒に配り（既定の jsdelivr は使わない＝オフラインで動く）、Service Worker は最初からは入れず初めて使ったときに `eigo-ai` キャッシュへ（`LAZY`）。
   Service Worker が全レスポンスに COOP/COEP を付けて cross-origin isolated にする（wasm が複数スレッドで動く。外へは CORS の fetch だけなので require-corp でよい）。
   失敗（読み込み・生成・90秒進まない・生成60秒）したら `console.error('[tts] …')` を出して端末の声（`core/speech-web.ts`＝Web Speech API）で読む。読み込みに失敗したらその起動中は端末の声（設定の「もう一度読み込む」でやり直し）。
-  iOS は `navigator.audioSession.type = 'playback'`（消音スイッチでも鳴る）・ユーザーの操作の中で AudioContext を resume。設定（`ttsEngine/ttsVoice/ttsDevice`）は端末ごと。
+  iOS は `navigator.audioSession.type = 'playback'`（消音スイッチでも鳴る）。押した瞬間（`unlockAudio`）に AudioContext を resume して無音を1つ鳴らし、端末の声も空の読み上げで許可しておく（生成に数秒かかっても鳴らせる・予備の端末の声も鳴る）。
+  鳴らして 0.7 秒たっても AudioContext が running でなければ端末の声で読む。読み込み中は押したボタンに進み具合の輪、生成中は回る弧（`.tts-gen`）、0.8 秒より長ければ画面の下に「音声を作成中…」。
+  設定「音声の診断」（`runDiagnosis`）: 音を出す（ピッ）→ 端末の声 → 環境（スレッド・WebGPU）→ モデルの保存（大きさ）→ 読み込み → 音声を作る（秒・音の大きさ）→ 鳴らす を ✓/× で見せる。
+  設定（`ttsEngine/ttsVoice/ttsDevice`）は端末ごと。前の版の `ttsDevice: 'auto'` は WASM として読む。
   `npm i` の `onnxruntime-node` が Linux で CUDA をダウンロードしようとして失敗するので `.npmrc` で止めている。
 - **今の状況に合わせる**（全モード共通の設定 `Settings.audio` / `Settings.typing`。設定と一時停止の画面 `components/SituationToggles.svelte`）:
   音声を使う（オフ: 総合英語の聞き取り・書き取りを出さず＝`course.ts` の `allowedBy`、自動の読み上げ・🔊を出さない）、
