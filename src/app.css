@@ -468,3 +468,28 @@ textarea:focus-visible {
   mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
   pointer-events: none;
 }
+/* AI 音声で音を作っているあいだ（押した読み上げボタンのまわりを細い弧が回る） */
+.tts-gen {
+  position: relative;
+}
+.tts-gen::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 2.5px solid transparent;
+  border-top-color: var(--accent);
+  border-right-color: var(--accent);
+  animation: ttsSpin 0.9s linear infinite;
+  pointer-events: none;
+}
+@keyframes ttsSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tts-gen::after {
+    animation: none;
+  }
+}

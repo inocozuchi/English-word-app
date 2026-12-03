@@ -1,7 +1,7 @@
 <script lang="ts">
   // 🔊 読み上げ（en-NZ → en-GB → ほかの英語）。速さは設定の 0.75 / 1 / 1.25。再生回数を数える。もう一度押すと止める
   import Icon from '../../../components/Icon.svelte';
-  import { canSpeak, speak, stopSpeaking, ttsBusy, tts } from '../../../core/tts.svelte.ts';
+  import { canSpeak, speak, stopSpeaking, ttsBusy, ttsWorking, tts } from '../../../core/tts.svelte.ts';
   import { modeSettings, store } from '../../../core/store.svelte.ts';
   import { compMode } from '../mode.ts';
   import { VOICE_LANGS } from '../settings.ts';
@@ -32,9 +32,9 @@
 </script>
 
 {#if canSpeak() && store.settings.audio}
-  <button class="sp press" class:big class:playing class:tts-wait={ttsBusy()} style:--s="{size}px" style:--tp={tts.progress} disabled={ttsBusy()} onclick={toggle} aria-label={ttsBusy() ? '音声モデルを準備中' : playing ? '停止' : label}>
+  <button class="sp press" class:big class:playing class:tts-wait={ttsBusy()} class:tts-gen={playing && ttsWorking() && !ttsBusy()} style:--s="{size}px" style:--tp={tts.progress} disabled={ttsBusy()} onclick={toggle} aria-label={ttsBusy() ? '音声モデルを準備中' : playing ? '停止' : label}>
     <Icon name={playing ? 'pause' : 'speaker'} size={Math.round(size * 0.48)} stroke={2.2} />
-    {#if big}<span>{ttsBusy() ? `準備中 ${Math.round(tts.progress * 100)}%` : playing ? '停止' : label}</span>{/if}
+    {#if big}<span>{ttsBusy() ? `準備中 ${Math.round(tts.progress * 100)}%` : playing && ttsWorking() ? '作成中…' : playing ? '停止' : label}</span>{/if}
   </button>
 {/if}
 

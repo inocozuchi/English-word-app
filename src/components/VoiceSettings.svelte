@@ -2,17 +2,38 @@
   // 設定 → 読み上げの声（AI 音声 kokoro / 端末の声、声の種類、計算のしかた、先にダウンロード、試しに聞く）
   import Segmented from './Segmented.svelte';
   import { store, updateSettings } from '../core/store.svelte.ts';
-  import { tts, AI_VOICES, aiSupported, preloadVoice, modelCached, speak, stopSpeaking, ttsBusy } from '../core/tts.svelte.ts';
+  import { tts, AI_VOICES, aiSupported, preloadVoice, modelFiles, speak, stopSpeaking, ttsBusy, ttsWorking, runDiagnosis, type DiagStep } from '../core/tts.svelte.ts';
   import { onMount } from 'svelte';
 
   const s = $derived(store.settings);
   let cached = $state(false);
+  let savedMb = $state(0);
+  const refreshCache = () =>
+    modelFiles().then((fs) => {
+      cached = fs.some((f) => /\.onnx$/.test(f.name));
+      savedMb = fs.reduce((n, f) => n + f.size, 0) / 1024 / 1024;
+    });
   onMount(() => {
-    modelCached().then((c) => (cached = c));
+    refreshCache();
   });
   $effect(() => {
-    if (tts.status === 'ready') cached = true;
+    if (tts.status === 'ready') refreshCache();
   });
+  // 音声の診断
+  let steps = $state<DiagStep[]>([]);
+  let diagRunning = $state(false);
+  async function diagnose() {
+    if (diagRunning) return;
+    diagRunning = true;
+    steps = [];
+    stopSpeaking();
+    await runDiagnosis((st) => {
+      const i = steps.findIndex((x) => x.id === st.id);
+      steps = i >= 0 ? steps.map((x, k) => (k === i ? st : x)) : [...steps, st];
+    });
+    diagRunning = false;
+    refreshCache();
+  }
   const statusText = $derived(
     tts.status === 'loading'
       ? `ダウンロード・準備中… ${Math.round(tts.progress * 100)}%`
@@ -21,7 +42,7 @@
         : tts.status === 'error'
           ? `使えませんでした（端末の声で読みます）${tts.error ? '：' + tts.error : ''}`
           : cached
-            ? 'この端末に保存済み（すぐ使えます）'
+            ? `この端末に保存済み（${savedMb.toFixed(0)}MB）`
             : 'まだダウンロードしていません（初めて読むときに約90MB）',
   );
   function sample() {
@@ -70,19 +91,100 @@
           {#if tts.status !== 'ready'}
             <button class="sec press" disabled={tts.status === 'loading'} onclick={() => preloadVoice()}>{tts.status === 'error' ? 'もう一度読み込む' : cached ? '読み込む' : '先にダウンロード（Wi-Fi で）'}</button>
           {/if}
-          <button class="pri press" disabled={ttsBusy()} onclick={sample}>試しに聞く</button>
+          <button class="pri press" disabled={ttsBusy() || ttsWorking()} onclick={sample}>{ttsWorking() && tts.status === 'ready' ? '作成中…' : '試しに聞く'}</button>
         </div>
       </div>
       <div class="ui-item col">
         <div class="ui-line"><span>計算のしかた</span></div>
-        <Segmented options={[{ value: 'auto', label: 'WebGPU を優先' }, { value: 'wasm', label: 'WASM のみ' }]} value={s.ttsDevice} onchange={(v) => updateSettings({ ttsDevice: v })} />
-        <p class="ui-hint">音がおかしいとき・動きが重いときは「WASM のみ」にしてください（次に起動したときから）</p>
+        <Segmented options={[{ value: 'wasm', label: 'WASM（安定）' }, { value: 'webgpu', label: 'WebGPU を試す' }]} value={s.ttsDevice} onchange={(v) => updateSettings({ ttsDevice: v })} />
+        <p class="ui-hint">ふつうは WASM。WebGPU は速いことがありますが、端末によっては無音になります（無音なら自動で WASM に戻します。次に起動したときから）</p>
+      </div>
+      <div class="ui-item col">
+        <div class="ui-line"><span>音声の診断</span><button class="sec press sm" disabled={diagRunning} onclick={diagnose}>{diagRunning ? '確かめています…' : steps.length ? 'もう一度' : '確かめる'}</button></div>
+        <p class="ui-hint">聞こえないときに。音を出す → モデルの保存 → 読み込み → 音声を作る → 鳴らす を順に確かめます（ダウンロードしていなければ約90MB）</p>
+        {#if steps.length}
+          <ol class="diag" aria-live="polite">
+            {#each steps as st (st.id)}
+              <li class={st.state}>
+                <span class="mk" aria-hidden="true">{st.state === 'ok' ? '✓' : st.state === 'ng' ? '×' : st.state === 'run' ? '…' : '・'}</span>
+                <span class="dt"><b>{st.label}</b><small>{st.detail}</small></span>
+              </li>
+            {/each}
+          </ol>
+        {/if}
       </div>
     {/if}
   {/if}
 </div>
 
 <style>
+  .sm {
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 12px;
+    margin-left: auto;
+  }
+  .diag {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .diag li {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    animation: dIn 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  @keyframes dIn {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  .mk {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 900;
+    border: 2px solid var(--line-strong);
+    color: var(--text2);
+  }
+  .ok .mk {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .ng .mk {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--bg);
+  }
+  .run .mk {
+    animation: pulse 1s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    50% {
+      transform: scale(0.8);
+      opacity: 0.6;
+    }
+  }
+  .dt {
+    display: flex;
+    flex-direction: column;
+    font-size: 13px;
+  }
+  .dt small {
+    font-size: 11px;
+    color: var(--text2);
+    line-height: 1.5;
+  }
   .chips {
     display: flex;
     flex-wrap: wrap;

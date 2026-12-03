@@ -15,16 +15,29 @@
     }
     lastStatus = s;
   });
-  const show = $derived(store.settings.ttsEngine === 'kokoro' && ((tts.status === 'loading' && (tts.waiting || force)) || failShown));
+  // 音声を作っているのが 0.8 秒より長いときだけ「作成中」を出す（すぐ鳴るときはちらつかせない）
+  let genLong = $state(false);
+  $effect(() => {
+    if (tts.waiting && tts.status === 'ready') {
+      const t = setTimeout(() => (genLong = true), 800);
+      return () => clearTimeout(t);
+    }
+    genLong = false;
+  });
+  const generating = $derived(genLong && tts.waiting && tts.status === 'ready');
+  const show = $derived(store.settings.ttsEngine === 'kokoro' && ((tts.status === 'loading' && (tts.waiting || force)) || failShown || generating));
 </script>
 
 {#if show}
   <div class="ts" role="status" aria-live="polite">
     {#if failShown}
       <span>AI 音声を使えないため、端末の声で読みます</span>
+    {:else if generating}
+      <span class="spin" aria-hidden="true"></span>
+      <span>音声を作成中…</span>
     {:else}
       <span class="ring" style:--tp={tts.progress} aria-hidden="true"></span>
-      <span>音声モデルを準備中… <b class="en">{Math.round(tts.progress * 100)}%</b></span>
+      <span>音声モデルをダウンロード・準備中… <b class="en">{Math.round(tts.progress * 100)}%</b></span>
     {/if}
   </div>
 {/if}
@@ -62,7 +75,23 @@
     border-radius: 50%;
     background: conic-gradient(var(--accent) calc(var(--tp, 0) * 360deg), var(--fill) 0);
   }
+  .spin {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2.5px solid var(--fill);
+    border-top-color: var(--accent);
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
+    .spin {
+      animation: none;
+    }
     .ts {
       animation: none;
     }
