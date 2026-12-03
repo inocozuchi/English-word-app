@@ -3,7 +3,7 @@ import { TtsCore, voiceFor, CACHE_SIZE, type TtsDeps, type Clip } from '../src/c
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 function setup(over: Partial<TtsDeps> = {}) {
-  const played: { clip: Clip; end: () => void; stopped: boolean }[] = [];
+  const played: { clip: Clip; end: () => void; fail: (why: string) => void; stopped: boolean }[] = [];
   const web: string[] = [];
   const gen = vi.fn(async (text: string, voice: string, speed: number) => ({ audio: new Float32Array([text.length, speed]), rate: 24000, voice }) as Clip);
   let loads = 0;
@@ -15,8 +15,8 @@ function setup(over: Partial<TtsDeps> = {}) {
       onProgress(0.5);
       return { device: 'wasm', generate: gen };
     },
-    play: (clip, end) => {
-      const p = { clip, end, stopped: false };
+    play: (clip, end, fail) => {
+      const p = { clip, end, fail, stopped: false };
       played.push(p);
       return { stop: () => (p.stopped = true) };
     },
@@ -138,5 +138,39 @@ describe('読み上げ（AI 音声と予備の端末の声）', () => {
     await flush();
     expect(gen).toHaveBeenCalledTimes(1);
     expect(core.cached('next one', 'af_heart', 0.95)).toBe(true);
+  });
+  it('作った音声が無音なら端末の声で読み、知らせる（WebGPU なら WASM に切り替えるため）', async () => {
+    const bad = vi.fn();
+    const { core, web, played } = setup({
+      loadEngine: async () => ({ device: 'webgpu', generate: async () => ({ audio: new Float32Array(2400), rate: 24000 }) }),
+      onBadAudio: bad,
+    });
+    const end = vi.fn();
+    core.speak('silent', end);
+    await flush();
+    await flush();
+    expect(played).toHaveLength(0);
+    expect(web).toEqual(['silent']);
+    expect(bad).toHaveBeenCalledTimes(1);
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(core.cached('silent', 'af_heart', 0.95)).toBe(false);
+  });
+  it('音を出せなかったら（iPhone で再生が止められたままなど）端末の声で読む', async () => {
+    const { core, web, played } = setup();
+    const end = vi.fn();
+    core.speak('blocked', end);
+    await flush();
+    await flush();
+    played[0].fail('AudioContext が suspended のまま');
+    expect(web).toEqual(['blocked']);
+    expect(end).toHaveBeenCalledTimes(1);
+  });
+  it('生成中も「待っている」になる（ボタンに作成中を出す）', async () => {
+    const { core } = setup();
+    await core.ensure();
+    core.speak('gen');
+    expect(core.waiting).toBe(true);
+    await flush();
+    expect(core.waiting).toBe(false);
   });
 });

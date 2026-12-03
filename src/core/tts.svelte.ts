@@ -3,7 +3,7 @@
 //   設定で「端末の声」にしたとき・対応していないとき・読み込みや生成に失敗したときは Web Speech API（core/speech-web.ts）。
 //   初めて使うときはモデル（約90MB）をダウンロードするので、その間は読み上げボタンに「準備中」と進み具合を出す。
 import { store } from './store.svelte.ts';
-import { TtsCore, voiceFor, type Clip, type SpeakOpts, type TtsStatus } from './tts-core.ts';
+import { TtsCore, voiceFor, audible as audibleClip, type Clip, type SpeakOpts, type TtsStatus } from './tts-core.ts';
 import { canWebSpeak, webSpeak, webStop } from './speech-web.ts';
 
 export { englishVoices, pickVoice, onVoicesChanged, canWebSpeak } from './speech-web.ts';
@@ -49,7 +49,35 @@ function audioCtx(): AudioContext {
   return ctx;
 }
 const buffers = new WeakMap<Float32Array, AudioBuffer>();
-function play(c: Clip, onend: () => void) {
+/** WebGPU で無音になったら、この起動のあいだは WASM で作る */
+let gpuBad = false;
+/** iPhone: 押した瞬間に音の再生を許可しておく（生成に数秒かかっても鳴らせるように）。
+ *  Web Audio は無音を1つ鳴らし、端末の声（予備）も空の読み上げで許可しておく */
+let webPrimed = false;
+function unlockAudio() {
+  try {
+    const ac = audioCtx();
+    if (ac.state !== 'running') void ac.resume();
+    const b = ac.createBuffer(1, 1, 22050);
+    const s = ac.createBufferSource();
+    s.buffer = b;
+    s.connect(ac.destination);
+    s.start(0);
+  } catch {
+    /* noop */
+  }
+  if (!webPrimed && canWebSpeak()) {
+    webPrimed = true;
+    try {
+      const u = new SpeechSynthesisUtterance(' ');
+      u.volume = 0;
+      speechSynthesis.speak(u);
+    } catch {
+      /* noop */
+    }
+  }
+}
+function play(c: Clip, onend: () => void, onfail: (why: string) => void) {
   const ac = audioCtx();
   let buf = buffers.get(c.audio);
   if (!buf) {
@@ -67,10 +95,24 @@ function play(c: Clip, onend: () => void) {
     onend();
   };
   src.onended = fin;
-  if (ac.state === 'suspended') void ac.resume();
+  if (ac.state !== 'running') void ac.resume();
   src.start();
+  // 少し待っても音の再生が始まっていなければ（iOS で止められたまま）、あきらめて端末の声で
+  const check = window.setTimeout(() => {
+    if (!done && ac.state !== 'running') {
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        /* noop */
+      }
+      done = true;
+      onfail(`AudioContext が ${ac.state} のまま`);
+    }
+  }, 700);
   return {
     stop() {
+      clearTimeout(check);
       src.onended = null;
       try {
         src.stop();
@@ -96,7 +138,7 @@ const core = new TtsCore({
         .then(({ loadEngine }) =>
           loadEngine({
             dtype: 'q8',
-            device: store.settings.ttsDevice === 'wasm' ? 'wasm' : 'auto',
+            device: store.settings.ttsDevice === 'webgpu' && !gpuBad ? 'auto' : 'wasm',
             onProgress: (p) => {
               arm();
               onProgress(p);
@@ -120,12 +162,11 @@ const core = new TtsCore({
         });
     }),
   play,
-  unlock: () => {
-    try {
-      const ac = audioCtx();
-      if (ac.state === 'suspended') void ac.resume();
-    } catch {
-      /* noop */
+  unlock: unlockAudio,
+  onBadAudio: () => {
+    if (tts.device === 'webgpu') {
+      gpuBad = true;
+      queueMicrotask(() => core.reset());
     }
   },
   webSpeak,
@@ -144,6 +185,8 @@ const core = new TtsCore({
 export const canSpeak = () => aiSupported() || canWebSpeak();
 /** AI 音声の準備中（読み上げボタンは押せない状態にして「準備中」を出す） */
 export const ttsBusy = () => tts.status === 'loading' && store.settings.ttsEngine === 'kokoro';
+/** 読み上げを待っている（読み込み中か、音声を作っている） */
+export const ttsWorking = () => tts.waiting && store.settings.ttsEngine === 'kokoro';
 
 /** 読み上げる（前の読み上げは止める）。終わったら onend */
 export function speak(text: string, onend?: () => void, opts: SpeakOpts = {}) {
@@ -180,4 +223,122 @@ export function initTts() {
   setTimeout(async () => {
     if (store.settings.ttsEngine === 'kokoro' && store.settings.audio && tts.status === 'idle' && (await modelCached())) void core.ensure().catch(() => {});
   }, 2500);
+}
+
+// ---- 音声の診断（設定の「音声の診断」。どこで止まっているかを1つずつ確かめて見せる） ----
+export interface DiagStep {
+  id: string;
+  label: string;
+  state: 'run' | 'ok' | 'ng' | 'info';
+  detail: string;
+}
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(1)}MB`;
+
+/** 保存済みのモデルのファイルと大きさ */
+export async function modelFiles(): Promise<{ name: string; size: number }[]> {
+  try {
+    if (typeof caches === 'undefined') return [];
+    const c = await caches.open('transformers-cache');
+    const out: { name: string; size: number }[] = [];
+    for (const r of await c.keys()) {
+      if (!r.url.includes('Kokoro-82M')) continue;
+      const res = await c.match(r);
+      const len = Number(res?.headers.get('content-length')) || (res ? (await res.clone().blob()).size : 0);
+      out.push({ name: r.url.split('/').slice(-2).join('/'), size: len });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function runDiagnosis(step: (s: DiagStep) => void): Promise<void> {
+  // 1. 音を出せるか（Web Audio。小さな「ピッ」）
+  unlockAudio();
+  try {
+    const ac = audioCtx();
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    g.gain.value = 0.08;
+    o.frequency.value = 880;
+    o.connect(g).connect(ac.destination);
+    o.start();
+    o.stop(ac.currentTime + 0.18);
+    await new Promise((r) => setTimeout(r, 400));
+    step({ id: 'audio', label: '音を出す（ピッと鳴ります）', state: ac.state === 'running' ? 'ok' : 'ng', detail: ac.state === 'running' ? `鳴らせます（${ac.sampleRate}Hz）` : `音の再生が止められています（${ac.state}）。消音スイッチ・音量・ほかのアプリの音を確かめてください` });
+  } catch (e) {
+    step({ id: 'audio', label: '音を出す', state: 'ng', detail: String(e) });
+  }
+  // 2. 端末の声（予備）
+  step({ id: 'web', label: '端末の声（予備）', state: canWebSpeak() ? 'ok' : 'ng', detail: canWebSpeak() ? '使えます' : 'この端末では使えません' });
+  // 3. AI 音声が動く環境か
+  const gpu = await (async () => {
+    try {
+      return !!(await (navigator as any).gpu?.requestAdapter());
+    } catch {
+      return false;
+    }
+  })();
+  step({
+    id: 'env',
+    label: 'AI 音声の環境',
+    state: aiSupported() ? 'ok' : 'ng',
+    detail: aiSupported()
+      ? `WASM ${self.crossOriginIsolated ? '（複数スレッド）' : '（1スレッド）'}・WebGPU ${gpu ? 'あり' : 'なし'}・計算のしかた ${store.settings.ttsDevice === 'webgpu' ? 'WebGPU を試す' : 'WASM'}`
+      : 'この端末・ブラウザでは使えません（端末の声で読みます）',
+  });
+  if (!aiSupported()) return;
+  // 4. モデルの保存
+  const files = await modelFiles();
+  const total = files.reduce((n, f) => n + f.size, 0);
+  const hasModel = files.some((f) => /\.onnx$/.test(f.name));
+  step({ id: 'cache', label: 'モデルの保存', state: hasModel ? 'ok' : 'info', detail: hasModel ? `保存済み ${mb(total)}（${files.length}ファイル）` : 'まだ保存されていません。次の手順でダウンロードします（約90MB）' });
+  // 5. 読み込み
+  if (tts.status === 'error') core.reset();
+  step({ id: 'load', label: 'モデルの読み込み', state: 'run', detail: '読み込み中…' });
+  const t0 = performance.now();
+  let engine: Awaited<ReturnType<typeof core.ensure>>;
+  try {
+    engine = await core.ensure();
+    step({ id: 'load', label: 'モデルの読み込み', state: 'ok', detail: `${engine.device === 'webgpu' ? 'WebGPU' : 'WASM'}・${((performance.now() - t0) / 1000).toFixed(1)}秒` });
+  } catch (e) {
+    step({ id: 'load', label: 'モデルの読み込み', state: 'ng', detail: String((e as Error)?.message ?? e).slice(0, 200) });
+    return;
+  }
+  // 6. 生成
+  step({ id: 'gen', label: '音声を作る', state: 'run', detail: '作成中…' });
+  const t1 = performance.now();
+  let clip: Clip;
+  try {
+    clip = await engine.generate('Hello! This is a sound check.', voiceFor(store.settings.ttsVoice), 0.95);
+  } catch (e) {
+    step({ id: 'gen', label: '音声を作る', state: 'ng', detail: String((e as Error)?.message ?? e).slice(0, 200) });
+    return;
+  }
+  let peak = 0;
+  for (const v of clip.audio) peak = Math.max(peak, Math.abs(v) || 0);
+  const okAudio = audibleClip(clip);
+  step({ id: 'gen', label: '音声を作る', state: okAudio ? 'ok' : 'ng', detail: `${((performance.now() - t1) / 1000).toFixed(1)}秒で ${(clip.audio.length / clip.rate).toFixed(1)}秒分・音の大きさ ${peak.toFixed(3)}${okAudio ? '' : '（無音です。「計算のしかた」を WASM にしてください）'}` });
+  if (!okAudio) return;
+  // 7. 再生
+  step({ id: 'play', label: '鳴らす', state: 'run', detail: '再生中…' });
+  await new Promise<void>((resolve) => {
+    const limit = setTimeout(() => {
+      step({ id: 'play', label: '鳴らす', state: 'ng', detail: '再生が終わりませんでした' });
+      resolve();
+    }, (clip.audio.length / clip.rate) * 1000 + 3000);
+    play(
+      clip,
+      () => {
+        clearTimeout(limit);
+        step({ id: 'play', label: '鳴らす', state: 'ok', detail: '最後まで再生しました（聞こえなければ音量・消音スイッチ・Bluetooth の接続先を確かめてください）' });
+        resolve();
+      },
+      (why) => {
+        clearTimeout(limit);
+        step({ id: 'play', label: '鳴らす', state: 'ng', detail: why });
+        resolve();
+      },
+    );
+  });
 }

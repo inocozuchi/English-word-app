@@ -2,6 +2,7 @@
 // モデル（q8 で約90MB）は transformers.js が Cache API（transformers-cache）に、声は kokoro-js が（kokoro-voices）に保存するので、
 // 2回目からはダウンロードしない。ONNX Runtime の wasm は CDN から読み、Service Worker が保存する（オフラインでも使える）。
 import { KokoroTTS, env } from 'kokoro-js';
+import { env as hfEnv } from '@huggingface/transformers';
 // ONNX Runtime（wasm と読み込み用の .mjs）はアプリと一緒に配る（既定では CDN の jsdelivr から読むので、オフラインで使えない）。
 // Service Worker が初めて使ったときに保存する（scripts/vite-plugin-sw.ts の LAZY）
 import ortMjs from '../../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs?url';
@@ -50,10 +51,17 @@ export async function loadEngine({ dtype = 'q8', device = 'auto', onProgress }: 
       if (t > 0) onProgress?.(Math.min(0.99, l / t));
     }
   };
-  const order: KDevice[] = device === 'wasm' ? ['wasm'] : (await hasWebGPU()) ? ['webgpu', 'wasm'] : ['wasm'];
+  // WebGPU → WASM（複数スレッド）→ WASM（1スレッド。iPhone などでメモリが足りないとき）の順に試す
+  const order: [KDevice, number | undefined][] = [
+    ...((device !== 'wasm' && (await hasWebGPU()) ? [['webgpu', undefined]] : []) as [KDevice, undefined][]),
+    ['wasm', undefined],
+    ['wasm', 1],
+  ];
   let lastErr: unknown;
-  for (const d of order) {
+  for (const [d, threads] of order) {
     try {
+      const wasm = hfEnv.backends.onnx.wasm as { numThreads?: number } | undefined;
+      if (wasm && threads) wasm.numThreads = threads;
       const tts = await KokoroTTS.from_pretrained(MODEL_ID, { dtype, device: d, progress_callback });
       onProgress?.(1);
       // 推論は同時に1つだけ（ONNX のセッションは並行に走らせない）
@@ -70,7 +78,7 @@ export async function loadEngine({ dtype = 'q8', device = 'auto', onProgress }: 
         },
       };
     } catch (e) {
-      console.error(`[tts] kokoro の読み込みに失敗しました（${d}）`, e);
+      console.error(`[tts] kokoro の読み込みに失敗しました（${d}${threads ? '・1スレッド' : ''}）`, e);
       lastErr = e;
     }
   }

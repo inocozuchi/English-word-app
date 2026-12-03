@@ -20,8 +20,8 @@ export interface TtsDeps {
   /** AI 音声を使うか（設定・対応環境） */
   useAi(): boolean;
   loadEngine(onProgress: (p: number) => void): Promise<EngineLike>;
-  /** 鳴らす（終わったら onend） */
-  play(clip: Clip, onend: () => void): Playing;
+  /** 鳴らす（終わったら onend。音を出せなかったら onfail） */
+  play(clip: Clip, onend: () => void, onfail: (why: string) => void): Playing;
   /** 鳴らす準備（ユーザーの操作の中で呼ぶ。iOS の音の制限を外す） */
   unlock(): void;
   webSpeak(text: string, onend?: () => void, opts?: { rate?: number; langs?: readonly string[] }): void;
@@ -29,6 +29,8 @@ export interface TtsDeps {
   /** 状態が変わったとき（画面の表示用） */
   onState(s: { status: TtsStatus; progress: number; device: string; error: string; waiting: boolean }): void;
   log(msg: string, e: unknown): void;
+  /** 作った音声が無音だった（WebGPU なら WASM に切り替えるなど） */
+  onBadAudio?(): void;
 }
 
 export interface SpeakOpts {
@@ -39,6 +41,19 @@ export interface SpeakOpts {
 }
 
 export const CACHE_SIZE = 30;
+
+/** 音として成り立っているか（無音・NaN の音は失敗にする。WebGPU で起きることがある） */
+export function audible(c: Clip): boolean {
+  if (!c.audio.length) return false;
+  let peak = 0;
+  for (let i = 0; i < c.audio.length; i += 4) {
+    const v = c.audio[i];
+    if (Number.isNaN(v)) return false;
+    const a = v < 0 ? -v : v;
+    if (a > peak) peak = a;
+  }
+  return peak > 1e-3;
+}
 
 /** langs（優先する言語）と設定の声から、kokoro の声を選ぶ */
 export function voiceFor(setting: string, langs?: readonly string[]): string {
@@ -153,23 +168,37 @@ export class TtsCore {
     this.pendingEnd = end;
     const start = (c: Clip) => {
       if (token !== this.seq) return;
-      this.current = this.d.play(c, () => {
-        if (token === this.seq) this.current = null;
-        end();
-      });
+      this.current = this.d.play(
+        c,
+        () => {
+          if (token === this.seq) this.current = null;
+          end();
+        },
+        (why) => {
+          // 音を出せなかった（iPhone で音の再生が止められたままなど）→ 端末の声で
+          this.d.log('[tts] 音を出せなかったので、端末の声で読みます', why);
+          if (token !== this.seq) return;
+          this.current = null;
+          this.pendingEnd = null;
+          this.d.webSpeak(text, () => end(), opts);
+        },
+      );
     };
     const hit = this.cache.get(k);
     if (hit) {
       this.remember(k, hit);
       return start(hit);
     }
-    if (this.status !== 'ready') {
-      this.waiting = true;
-      this.emit();
-    }
+    // 読み込み中も生成中も「待っている」（ボタンと画面の下に出す）
+    this.waiting = true;
+    this.emit();
     this.ensure()
       .then((e) => e.generate(text, voice, speed))
       .then((c) => {
+        if (!audible(c)) {
+          this.d.onBadAudio?.();
+          throw new Error('作った音声が無音でした');
+        }
         this.remember(k, c);
         if (token !== this.seq) return;
         if (this.waiting) {
@@ -198,7 +227,7 @@ export class TtsCore {
     if (this.cache.has(k)) return;
     this.engine
       .then((e) => e.generate(text, voice, speed))
-      .then((c) => this.remember(k, c))
+      .then((c) => audible(c) && this.remember(k, c))
       .catch(() => {});
   }
 

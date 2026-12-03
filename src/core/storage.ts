@@ -37,7 +37,7 @@ export interface Settings {
   /** AI 音声の声（auto = モードに合わせる） */
   ttsVoice: string;
   /** AI 音声の計算: auto = WebGPU が使えれば WebGPU / wasm = いつも wasm */
-  ttsDevice: 'auto' | 'wasm';
+  ttsDevice: 'wasm' | 'webgpu';
   /** モードごとの設定（秒数 advanceOkSec / advanceNgSec / answerSec と、各モードの出題範囲など）。旧 advanceSec は両方の初期値として読む */
   modes: Record<string, any>;
 }
@@ -61,7 +61,7 @@ export const DEFAULT_SETTINGS: Settings = {
   spaceNext: true,
   ttsEngine: 'kokoro',
   ttsVoice: 'auto',
-  ttsDevice: 'auto',
+  ttsDevice: 'wasm',
   modes: {},
 };
 
@@ -157,7 +157,8 @@ export function normalizeSettings(raw: any): Settings {
     spaceNext: typeof s.spaceNext === 'boolean' ? s.spaceNext : d.spaceNext,
     ttsEngine: s.ttsEngine === 'system' ? 'system' : 'kokoro',
     ttsVoice: typeof s.ttsVoice === 'string' && /^(auto|[ab][fm]_[a-z]+)$/.test(s.ttsVoice) ? s.ttsVoice : d.ttsVoice,
-    ttsDevice: s.ttsDevice === 'wasm' ? 'wasm' : 'auto',
+    // 既定は WASM（安定）。WebGPU は試すときだけ（前の版の 'auto' は WASM に）
+    ttsDevice: s.ttsDevice === 'webgpu' ? 'webgpu' : 'wasm',
     modes,
   };
 }
