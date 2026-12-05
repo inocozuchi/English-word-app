@@ -269,7 +269,8 @@ export class TtsCore {
     try {
       const c = await (await this.ensure()).generate(text, voice, speed, 0);
       if (!audible(c)) return 'fail';
-      this.save(k, c);
+      this.remember(k, c);
+      await this.d.store?.put(k, c).catch(() => {});
       return 'made';
     } catch {
       return 'fail';

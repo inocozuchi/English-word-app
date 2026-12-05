@@ -121,8 +121,8 @@
       </div>
       {#if mode.speechTexts}
         <div class="ui-item col">
-          <div class="ui-line"><span>全部の音声を先に作る</span><span class="st">{saved.count.toLocaleString()}件・{(saved.bytes / 1024 / 1024).toFixed(0)}MB 保存</span></div>
-          <p class="ui-hint">「{mode.title}」の英文をすべて先に作ってこの端末に保存します（クイズ中に待たない・オフラインでも鳴る）。大事な順（聞き取り→単語→例文）に作り、途中でやめても作った分は残ります。アプリを開いている間だけ進みます（Wi-Fi・充電中がおすすめ）</p>
+          <div class="ui-line"><span>全部の音声を先に作る</span><span class="st">{saved.count.toLocaleString()}件・{saved.bytes < 10 * 1024 * 1024 ? (saved.bytes / 1024 / 1024).toFixed(1) : (saved.bytes / 1024 / 1024).toFixed(0)}MB 保存</span></div>
+          <p class="ui-hint">「{mode.title}」の英文をすべて先に作ってこの端末に保存します（クイズ中に待たない・オフラインでも鳴る）。大事な順（総合英語は聞き取り→単語→例文）に作り、途中でやめても作った分は残ります。アプリを開いている間だけ進みます（Wi-Fi・充電中がおすすめ）</p>
           {#if pregen.running || pregen.total}
             <div class="bar" aria-hidden="true"><span style="transform: scaleX({pregen.total ? pregen.done / pregen.total : 0})"></span></div>
             <p class="ui-hint pg">{pregen.message || `${pregen.done.toLocaleString()} / ${pregen.total.toLocaleString()}（新しく作った ${pregen.made.toLocaleString()}${pregen.failed ? `・失敗 ${pregen.failed}` : ''}）`}</p>
