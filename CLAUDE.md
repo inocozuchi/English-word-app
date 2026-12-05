@@ -234,6 +234,7 @@ src/
 - **読み上げ（AI 音声）**: 入り口は `core/tts.svelte.ts`（`speak` / `stopSpeaking` / `canSpeak` / `prefetchSpeech`。どの画面もここを使う）。仕組みは `core/tts-core.ts`（UI に依存しない。tests/tts.test.ts）。
   既定は **kokoro-js**（`onnx-community/Kokoro-82M-v1.0-ONNX`、`dtype: 'q8'` 約90MB、ブラウザの中で生成）。**読み込み・生成はすべて Web Worker**（`core/kokoro.worker.ts`、画面側は `core/kokoro-client.ts`。`vite.config.ts` の `worker.format: 'es'`）。
   画面のスレッドで動かすと数秒固まるため（起動後の裏の読み込み・次の問題の先読み・試し聞きで画面が止まっていた）。Worker の中は1つずつ、押した読み上げ(prio 2) > 次の問題(1) > 全部を先に作る(0)。
+  読み上げを押し直したら、前の読み上げのまだ始まっていない生成は取り消す（`AbortSignal` → Worker に cancel。取り消しはエラーにしない）。始まった生成は止められないので、待つのは最大でその1つ分。
   既定は WASM（安定。複数スレッドで失敗したら1スレッドでやり直す）。設定「計算のしかた」で WebGPU を試せる（作った音声が無音・NaN なら `audible` で失敗にし、その起動中は WASM に戻す）。声はアメリカ英語の女性だけ（af_heart 初期・af_bella・af_nicole・af_sarah。前の版の自動・イギリス英語・男性の声は af_heart に）。
   速さは今までの rate をそのまま speed に。直近30件の音声をメモリに覚え、作った音声はすべて端末に保存（`core/tts-store.ts`、Cache API `eigo-tts-audio`、16bit。鍵は 声|速さ|英文）。総合英語は次の聞き取りを先に作る（読み込み済みのときだけ）。
   設定「全部の音声を先に作る」: `QuizMode.speechTexts`（総合英語は聞き取り→単語→例文、イメージリンク、自由英単語）を順に作って保存（`pregenerateAll`。作ってある分は飛ばす・途中でやめられる・アプリを開いている間だけ）。
