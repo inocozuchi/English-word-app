@@ -1,6 +1,7 @@
 // 総合英語・留学準備モード（60日）。教材は comprehensive/（README・implementation_prompt.md が仕様）。
 // ホームの1ボタンで「今日の学習」を自動で進める（専用の学習画面 screens/Session.svelte）。
 // 辞典・お気に入り・弱点・ロードマップ・診断・学習レポートは副導線（screens/Hub.svelte から）。
+import { modeSettings } from '../../core/store.svelte.ts';
 import type { QuizMode } from '../../core/mode.ts';
 import type { CompSettings } from './settings.ts';
 import { normalizeCompSettings } from './settings.ts';
@@ -62,6 +63,15 @@ export const compMode: QuizMode<CompSettings> = {
     const info = comp.index?.day.get(d);
     if (d >= AFTER_COURSE) return `60日を修了 · 復習 · ${s.minutes}分`;
     return `Day ${d}${info ? ` · ${info.topic}` : ''} · ${s.minutes}分`;
+  },
+  async speechTexts() {
+    const ix = await loadComp();
+    const rate = modeSettings(compMode).rate;
+    const out: { text: string; rate: number }[] = [];
+    for (const q of ix.d.questions) if (q.audioText) out.push({ text: q.audioText, rate });
+    for (const it of ix.d.items) out.push({ text: it.english, rate });
+    for (const it of ix.d.items) if (it.example) out.push({ text: it.example, rate });
+    return out;
   },
   backdrop: () => (comp.index?.d.items ?? []).filter((it) => it.english.length <= 22).map((it) => ({ t: it.english, id: it.id })),
   stat: () => (comp.index ? `60日 · ${comp.index.d.counts.items.toLocaleString()}項目 · ${comp.index.d.counts.practiceQuestions.toLocaleString()}問` : ''),

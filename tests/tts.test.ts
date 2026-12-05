@@ -35,11 +35,12 @@ function setup(over: Partial<TtsDeps> = {}) {
 }
 
 describe('読み上げ（AI 音声と予備の端末の声）', () => {
-  it('声: 設定がなければ、イギリス・NZ 英語は Emma、ほかは Heart', () => {
-    expect(voiceFor('auto', ['en-NZ', 'en-GB', 'en'])).toBe('bf_emma');
-    expect(voiceFor('auto', ['en-US'])).toBe('af_heart');
-    expect(voiceFor('auto')).toBe('af_heart');
-    expect(voiceFor('am_adam', ['en-NZ'])).toBe('am_adam');
+  it('声: アメリカ英語の女性の声だけ', () => {
+    // アメリカ英語の女性の声だけ（前の版の自動・イギリス英語・男性の声は Heart）
+    expect(voiceFor('auto', ['en-NZ', 'en-GB', 'en'])).toBe('af_heart');
+    expect(voiceFor('bf_emma')).toBe('af_heart');
+    expect(voiceFor('am_adam')).toBe('af_heart');
+    expect(voiceFor('af_bella')).toBe('af_bella');
   });
   it('初回はモデルを読み込んで（準備中→準備完了）生成して鳴らし、同じ英文は生成しなおさない', async () => {
     const { core, played, gen, states, loads } = setup();

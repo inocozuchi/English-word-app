@@ -11,7 +11,8 @@ export interface Clip {
 }
 export interface EngineLike {
   device: string;
-  generate(text: string, voice: string, speed: number): Promise<Clip>;
+  /** prio: 押した読み上げ 2・次の問題を先に作る 1・全部を先に作る 0（Worker の中で高い順に作る） */
+  generate(text: string, voice: string, speed: number, prio?: number): Promise<Clip>;
 }
 export interface Playing {
   stop(): void;
@@ -31,6 +32,12 @@ export interface TtsDeps {
   log(msg: string, e: unknown): void;
   /** 作った音声が無音だった（WebGPU なら WASM に切り替えるなど） */
   onBadAudio?(): void;
+  /** 作った音声をこの端末に保存する場所（起動し直しても・オフラインでもすぐ鳴る）。省略時はメモリだけ */
+  store?: {
+    get(key: string): Promise<Clip | null>;
+    put(key: string, c: Clip): Promise<void>;
+    has(key: string): Promise<boolean>;
+  };
 }
 
 export interface SpeakOpts {
@@ -55,11 +62,14 @@ export function audible(c: Clip): boolean {
   return peak > 1e-3;
 }
 
-/** langs（優先する言語）と設定の声から、kokoro の声を選ぶ */
-export function voiceFor(setting: string, langs?: readonly string[]): string {
-  if (setting && setting !== 'auto') return setting;
-  return langs?.[0] && /^en-(gb|nz|au)$/i.test(langs[0]) ? 'bf_emma' : 'af_heart';
+/** 使う声（アメリカ英語の女性の声だけ。聞き取りやすい順） */
+export const VOICE_IDS = ['af_heart', 'af_bella', 'af_nicole', 'af_sarah'] as const;
+/** 設定の声（知らない声・前の版のイギリス英語や男性の声は af_heart） */
+export function voiceFor(setting: string, _langs?: readonly string[]): string {
+  return (VOICE_IDS as readonly string[]).includes(setting) ? setting : 'af_heart';
 }
+/** 保存の鍵（声・速さ・英文） */
+export const clipKey = (text: string, voice: string, speed: number) => `${voice}|${speed.toFixed(2)}|${text}`;
 
 export class TtsCore {
   private engine: Promise<EngineLike> | null = null;
@@ -123,7 +133,15 @@ export class TtsCore {
   }
 
   private key(text: string, voice: string, speed: number) {
-    return `${voice}|${speed.toFixed(2)}|${text}`;
+    return clipKey(text, voice, speed);
+  }
+  /** 保存してある音声（なければ null） */
+  private stored(k: string): Promise<Clip | null> {
+    return this.d.store ? this.d.store.get(k).catch(() => null) : Promise.resolve(null);
+  }
+  private save(k: string, c: Clip) {
+    this.remember(k, c);
+    void this.d.store?.put(k, c).catch(() => {});
   }
   private remember(k: string, c: Clip) {
     this.cache.delete(k);
@@ -192,14 +210,24 @@ export class TtsCore {
     // 読み込み中も生成中も「待っている」（ボタンと画面の下に出す）
     this.waiting = true;
     this.emit();
-    this.ensure()
-      .then((e) => e.generate(text, voice, speed))
-      .then((c) => {
-        if (!audible(c)) {
-          this.d.onBadAudio?.();
-          throw new Error('作った音声が無音でした');
+    this.stored(k)
+      .then((saved) => {
+        if (saved) {
+          this.remember(k, saved);
+          return saved;
         }
-        this.remember(k, c);
+        return this.ensure()
+          .then((e) => e.generate(text, voice, speed, 2))
+          .then((c) => {
+            if (!audible(c)) {
+              this.d.onBadAudio?.();
+              throw new Error('作った音声が無音でした');
+            }
+            this.save(k, c);
+            return c;
+          });
+      })
+      .then((c) => {
         if (token !== this.seq) return;
         if (this.waiting) {
           this.waiting = false;
@@ -225,10 +253,27 @@ export class TtsCore {
     const speed = opts.rate ?? 0.95;
     const k = this.key(text, voice, speed);
     if (this.cache.has(k)) return;
-    this.engine
-      .then((e) => e.generate(text, voice, speed))
-      .then((c) => audible(c) && this.remember(k, c))
+    const engine = this.engine;
+    this.stored(k)
+      .then((saved) => (saved ? this.remember(k, saved) : engine.then((e) => e.generate(text, voice, speed, 1)).then((c) => audible(c) && this.save(k, c))))
       .catch(() => {});
+  }
+
+  /** 全部を先に作る1件分（保存済みなら作らない）。モデルの読み込みもする */
+  async pregen(text: string, opts: SpeakOpts & { voiceSetting?: string } = {}): Promise<'saved' | 'made' | 'fail'> {
+    if (!text || !this.aiActive) return 'fail';
+    const voice = opts.voice ?? voiceFor(opts.voiceSetting ?? 'auto', opts.langs);
+    const speed = opts.rate ?? 0.95;
+    const k = this.key(text, voice, speed);
+    if (this.cache.has(k) || (await this.d.store?.has(k).catch(() => false))) return 'saved';
+    try {
+      const c = await (await this.ensure()).generate(text, voice, speed, 0);
+      if (!audible(c)) return 'fail';
+      this.save(k, c);
+      return 'made';
+    } catch {
+      return 'fail';
+    }
   }
 
   stop() {

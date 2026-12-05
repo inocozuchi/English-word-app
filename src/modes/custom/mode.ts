@@ -36,6 +36,7 @@ export const customMode: QuizMode<CustomSettings> = {
     if (!s.words.length) return '単語を登録して始めましょう';
     return `${s.words.length}語 · ${s.patterns.map((p) => PATTERNS.find((x) => x.id === p)!.label).join('・')}`;
   },
+  speechTexts: async () => customWords().flatMap((w) => [{ text: w.en, rate: 0.95 }, ...(w.ex ? [{ text: w.ex, rate: 0.95 }] : [])]),
   backdrop: () => customWords().map((w) => ({ t: w.en, id: w.id })),
   stat: () => `${words().length}語`,
   emptyHint() {

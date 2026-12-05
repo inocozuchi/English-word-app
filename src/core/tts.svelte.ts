@@ -5,19 +5,17 @@
 import { store } from './store.svelte.ts';
 import { TtsCore, voiceFor, audible as audibleClip, type Clip, type SpeakOpts, type TtsStatus } from './tts-core.ts';
 import { canWebSpeak, webSpeak, webStop } from './speech-web.ts';
+import { getClip, putClip, hasClip } from './tts-store.ts';
 
 export { englishVoices, pickVoice, onVoicesChanged, canWebSpeak } from './speech-web.ts';
 export { voiceFor };
 
-/** AI 音声の声（設定で選べるもの。聞き取りやすい順） */
+/** AI 音声の声（設定で選べるもの。アメリカ英語の女性の声だけ・聞き取りやすい順） */
 export const AI_VOICES = [
-  { id: 'auto', label: '自動', sub: 'アメリカ英語は Heart、イギリス・NZ 英語を使うモードは Emma' },
-  { id: 'af_heart', label: 'Heart', sub: 'アメリカ・女性' },
-  { id: 'af_bella', label: 'Bella', sub: 'アメリカ・女性' },
-  { id: 'am_michael', label: 'Michael', sub: 'アメリカ・男性' },
-  { id: 'am_adam', label: 'Adam', sub: 'アメリカ・男性' },
-  { id: 'bf_emma', label: 'Emma', sub: 'イギリス・女性' },
-  { id: 'bm_george', label: 'George', sub: 'イギリス・男性' },
+  { id: 'af_heart', label: 'Heart', sub: 'いちばん自然' },
+  { id: 'af_bella', label: 'Bella', sub: 'はっきり' },
+  { id: 'af_nicole', label: 'Nicole', sub: '落ち着いた' },
+  { id: 'af_sarah', label: 'Sarah', sub: 'やわらかい' },
 ] as const;
 
 class TtsState {
@@ -125,8 +123,8 @@ function play(c: Clip, onend: () => void, onfail: (why: string) => void) {
 
 const core = new TtsCore({
   useAi: () => store.settings.ttsEngine === 'kokoro' && aiSupported(),
+  // モデルの読み込み・生成は Web Worker の中（画面は固まらない）。進み具合が 90 秒変わらなければ失敗にする
   loadEngine: (onProgress) =>
-    // 止まったままにしない: 進み具合が 90 秒変わらなければ失敗にする（端末の声で読む）。生成は 1 回 60 秒まで
     new Promise((resolve, reject) => {
       let timer = 0;
       const arm = () => {
@@ -134,9 +132,9 @@ const core = new TtsCore({
         timer = window.setTimeout(() => reject(new Error('音声モデルの準備が止まりました（時間切れ）')), 90_000);
       };
       arm();
-      import('./kokoro.ts')
-        .then(({ loadEngine }) =>
-          loadEngine({
+      import('./kokoro-client.ts')
+        .then(({ loadWorkerEngine }) =>
+          loadWorkerEngine({
             dtype: 'q8',
             device: store.settings.ttsDevice === 'webgpu' && !gpuBad ? 'auto' : 'wasm',
             onProgress: (p) => {
@@ -147,20 +145,14 @@ const core = new TtsCore({
         )
         .then((e) => {
           clearTimeout(timer);
-          resolve({
-            device: e.device,
-            generate: (text, voice, speed) =>
-              Promise.race([
-                e.generate(text, voice, speed),
-                new Promise<never>((_, rej) => setTimeout(() => rej(new Error('音声の生成が時間切れになりました')), 60_000)),
-              ]),
-          });
+          resolve(e);
         })
         .catch((err) => {
           clearTimeout(timer);
           reject(err);
         });
     }),
+  store: { get: getClip, put: putClip, has: hasClip },
   play,
   unlock: unlockAudio,
   onBadAudio: () => {
@@ -342,3 +334,53 @@ export async function runDiagnosis(step: (s: DiagStep) => void): Promise<void> {
     );
   });
 }
+
+// ---- 全部の音声を先に作る（設定。今のモードの英文を Worker で順に作り、この端末に保存する） ----
+class PregenState {
+  running = $state(false);
+  done = $state(0);
+  total = $state(0);
+  made = $state(0);
+  failed = $state(0);
+  message = $state('');
+}
+export const pregen = new PregenState();
+let pregenStop = false;
+
+/** 今のモードの英文を全部作る（作ってある分は飛ばす）。押した読み上げのほうを先に作るので、学習中に回しても待たされない */
+export async function pregenerateAll(load: () => Promise<{ text: string; rate?: number }[]>) {
+  if (pregen.running) return;
+  pregen.running = true;
+  pregenStop = false;
+  pregen.done = pregen.made = pregen.failed = 0;
+  pregen.message = '英文を集めています…';
+  try {
+    const seen = new Set<string>();
+    const items = (await load()).filter((x) => x.text && !seen.has(x.text + '|' + x.rate) && seen.add(x.text + '|' + x.rate));
+    pregen.total = items.length;
+    pregen.message = '';
+    for (const it of items) {
+      if (pregenStop) break;
+      const r = await core.pregen(it.text, { rate: it.rate, voiceSetting: store.settings.ttsVoice });
+      pregen.done++;
+      if (r === 'made') pregen.made++;
+      if (r === 'fail') {
+        pregen.failed++;
+        // AI 音声が使えなくなった（読み込みの失敗など）なら止める
+        if (!core.aiActive) {
+          pregen.message = 'AI 音声を使えないため止めました';
+          break;
+        }
+      }
+    }
+    if (!pregenStop && pregen.done >= pregen.total) pregen.message = '全部そろいました';
+  } catch (e) {
+    pregen.message = String((e as Error)?.message ?? e).slice(0, 120);
+  } finally {
+    pregen.running = false;
+  }
+}
+export function stopPregenerate() {
+  pregenStop = true;
+}
+export { storeStats, clearStore } from './tts-store.ts';

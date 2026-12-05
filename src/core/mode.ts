@@ -144,6 +144,8 @@ export interface QuizMode<S = any> {
   emptyHint?(): { text: string; sub: string; action: { label: string; route: Route } };
   /** ホームの背景に流す語（t = 表示する英語、id = 記録のキーの末尾。学習した語はアクセント色）。省略時は基本の語 */
   backdrop?(): { t: string; id: string }[];
+  /** 読み上げる英文の一覧（設定「全部の音声を先に作る」。大事な順に。rate は読み上げと同じ速さ） */
+  speechTexts?(): Promise<{ text: string; rate?: number }[]>;
   /** ホームのスタートの要約に共通の問題数（10問 など）を付けない（問題数をモードが決める） */
   hideCount?: boolean;
   /** ホームのスタートの文言（例: 今日の学習を始める / 続きから再開する）。省略時は「スタート」 */

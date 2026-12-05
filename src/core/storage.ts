@@ -56,11 +56,11 @@ export const DEFAULT_SETTINGS: Settings = {
   activeMode: LEGACY_MODE,
   audio: true,
   typing: 'on',
-  selfGrade: true,
+  selfGrade: false,
   choiceKeys: 'asdf',
   spaceNext: true,
   ttsEngine: 'kokoro',
-  ttsVoice: 'auto',
+  ttsVoice: 'af_heart',
   ttsDevice: 'wasm',
   modes: {},
 };
@@ -151,12 +151,15 @@ export function normalizeSettings(raw: any): Settings {
     reviewGoal: clamp(s.reviewGoal, LIMITS.reviewGoal, d.reviewGoal),
     activeMode: typeof s.activeMode === 'string' ? s.activeMode : typeof s.activeDeck === 'string' ? s.activeDeck : d.activeMode,
     audio: typeof s.audio === 'boolean' ? s.audio : d.audio,
-    typing: s.typing === 'self' || s.typing === 'skip' ? s.typing : 'on',
-    selfGrade: typeof s.selfGrade === 'boolean' ? s.selfGrade : d.selfGrade,
+    // 「頭の中で」（自己採点）はなくした → 入力する
+    typing: s.typing === 'skip' ? 'skip' : 'on',
+    // 自己採点の問題はいつも出さない（正誤はすべて自動で判定する）
+    selfGrade: false,
     choiceKeys: ['asdf', 'jkl', 'qwer', 'num'].includes(s.choiceKeys) ? s.choiceKeys : d.choiceKeys,
     spaceNext: typeof s.spaceNext === 'boolean' ? s.spaceNext : d.spaceNext,
     ttsEngine: s.ttsEngine === 'system' ? 'system' : 'kokoro',
-    ttsVoice: typeof s.ttsVoice === 'string' && /^(auto|[ab][fm]_[a-z]+)$/.test(s.ttsVoice) ? s.ttsVoice : d.ttsVoice,
+    // アメリカ英語の女性の声だけ（前の版の自動・イギリス英語・男性の声は Heart に）
+    ttsVoice: ['af_heart', 'af_bella', 'af_nicole', 'af_sarah'].includes(s.ttsVoice) ? s.ttsVoice : d.ttsVoice,
     // 既定は WASM（安定）。WebGPU は試すときだけ（前の版の 'auto' は WASM に）
     ttsDevice: s.ttsDevice === 'webgpu' ? 'webgpu' : 'wasm',
     modes,

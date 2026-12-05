@@ -4,6 +4,7 @@ import { typingOf } from '../../core/storage.ts';
 import type { QuizMode } from '../../core/mode.ts';
 import type { IlSettings } from './quiz.ts';
 import {
+  speakText,
   MODE_ID,
   METHODS,
   IL_SRS,
@@ -69,6 +70,15 @@ export const imagelinkMode: QuizMode<IlSettings> = {
       !(skipShort && q.type === 'exercise' && q.answer_mode === 'short') &&
       (st.selfGrade || !(q.type === 'translate' || q.type === 'flashcard' || (q.type === 'exercise' && q.answer_mode !== 'short')));
     return ilCandidates(qs.filter(ok), s);
+  },
+  async speechTexts() {
+    await loadParts([1, 2, 3, 4]);
+    const out: { text: string; rate: number }[] = [];
+    for (const q of loadedQuestions()) {
+      const t = speakText(q);
+      if (t) out.push({ text: t, rate: 0.95 });
+    }
+    return out;
   },
   pick: (input, s) => ilPick(input, s),
   question(key, rng) {
