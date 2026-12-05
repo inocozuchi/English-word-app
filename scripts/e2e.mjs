@@ -676,44 +676,21 @@ try {
     await top().locator('.close').tap();
     await settle();
 
-    // 英作文（自己採点）
+    // 自分で正誤を決める問題（英作文・フラッシュカード）は出さない
     await ilSettings({ method: 'compose', types: ['translate'], chapters: [1] });
     await page.reload();
     await page.waitForSelector('button.start');
     await page.locator('button.start').tap();
     await settle();
-    await top().locator('textarea').fill('test');
-    await top().getByRole('button', { name: '模範解答を見る' }).tap();
-    await sleep(300);
-    await top().getByRole('button', { name: 'あやしい' }).tap();
-    await sleep(400);
-    const pr2 = await ilProgress();
-    ok(Object.values(pr2.items).some((x) => x.conf === 'low'), '英作文: 自己採点の「あやしい」は自信なしとして記録');
+    ok((await top().locator('textarea').count()) === 0 && (await top().getByRole('button', { name: 'あやしい' }).count()) === 0, '英作文（自己採点）は出さない');
     await top().locator('.close').tap();
     await settle();
-
-    // 苦手克服: 自信なしの問題が出る
-    await ilSettings({ method: 'weak', types: ['translate'], chapters: [1] });
-    await page.reload();
-    await page.waitForSelector('button.start');
-    await page.locator('button.start').tap();
-    await settle();
-    ok((await top().locator('.count').getAttribute('aria-label')).replace(/\s/g, '').endsWith('/1'), '苦手克服: 自信なしの問題だけが出る');
-    await top().locator('.close').tap();
-    await settle();
-
-    // フラッシュカード
     await ilSettings({ method: 'flash', chapters: [1] });
     await page.reload();
     await page.waitForSelector('button.start');
     await page.locator('button.start').tap();
     await settle();
-    await top().locator('.fc').tap();
-    await sleep(500);
-    ok((await top().locator('.fc.flipped').count()) === 1, 'フラッシュカード: タップで裏面');
-    await top().getByRole('button', { name: '覚えた' }).tap();
-    await sleep(300);
-    ok((await top().locator('.status.ok').count()) === 1, 'フラッシュカード: 覚えた で正解');
+    ok((await top().locator('.fc').count()) === 0, 'フラッシュカード（自分で判定）は出さない（前の設定は復習に戻る）');
     await top().locator('.close').tap();
     await settle();
 
@@ -837,19 +814,13 @@ try {
     await top().locator('.close').tap();
     await settle();
 
-    // 暗記カード
+    // 暗記カード（自分で判定）は出さない（前の設定はウォームアップに）
     await rxSettings({ method: 'cards' });
     await page.reload();
     await page.waitForSelector('button.start');
     await page.locator('button.start').tap();
     await settle();
-    await page.keyboard.press(' ');
-    await sleep(150);
-    ok((await top().locator('.ci').count()) === 1, '暗記カード: めくるとコアイメージ');
-    await top().getByRole('button', { name: /あやしい/ }).tap();
-    await sleep(300);
-    const cardSt = Object.entries((await rxProgress()).items).find(([, x]) => x.conf === 'low' && x.lastOk);
-    ok(!!cardSt, '暗記カード: 自己判定を同じ成績データに保存（あやしい = 自信なし）');
+    ok((await top().locator('.ci').count()) === 0 && (await top().locator('.choices').count()) === 1, '暗記カードは出さない（ウォームアップの4択になる）');
     await top().locator('.close').tap();
     await settle();
 
@@ -889,9 +860,7 @@ try {
     await top().locator('.qv input, .qv textarea').first().fill('zzz');
     await top().getByRole('button', { name: '答え合わせ' }).tap();
     await sleep(200);
-    ok((await top().getByRole('button', { name: '合っていた' }).count()) === 1, '一致しない答えはすぐ誤答にせず、模範解答と比べて自己採点');
-    await top().getByRole('button', { name: '違った' }).tap();
-    await sleep(200);
+    ok((await top().getByRole('button', { name: '合っていた' }).count()) === 0 && /不正解|違/.test((await top().locator('.qv').textContent()) ?? ''), '一致しない答えは自分で判定せず、そのまま不正解（模範解答を見せる）');
     const s1 = await sess();
     ok(s1 && Object.keys(s1.results).length === 2 && s1.tasks.some((t) => t.id.endsWith('#r')), '回答のたびに保存（結果）・まちがえた問題は最後の「間違い直し」へ');
     const p1 = await prog();
