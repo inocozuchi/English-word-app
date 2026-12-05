@@ -67,9 +67,19 @@
     if (!isBooted()) booted.then(() => stagger([...root.querySelectorAll('[data-intro]')], { step: 55 }));
   });
 
+  /** 押してから問題が出るまで（データの読み込み）: 押したことがすぐ分かるように矢印を回る輪に変える */
+  let starting = $state(false);
   async function start(kind: 'normal' | 'review') {
+    if (starting) return;
     haptic('light');
-    await loadData();
+    starting = true;
+    // 回る輪を描いてから読み込む（同じフレームで重い処理を始めない）
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+    try {
+      await loadData();
+    } finally {
+      setTimeout(() => (starting = false), 600);
+    }
     const r = mode.quizRoute?.(kind) ?? { name: 'quiz', params: { seed: Date.now(), kind } };
     router.push({ ...r, params: { seed: Date.now(), kind, ...(r.params ?? {}) } }, 'modal');
   }
@@ -130,7 +140,7 @@
     <span class="start-en display">Start</span>
     <span class="start-ja">{mode.startLabel?.() ?? 'スタート'}</span>
     <span class="start-sum">{summary}</span>
-    <span class="arrow"><Icon name="chevron" size={30} stroke={3} /></span>
+    <span class="arrow" class:busy={starting}>{#if starting}<span class="ring" aria-label="読み込み中"></span>{:else}<Icon name="chevron" size={30} stroke={3} />{/if}</span>
   </button>
 
   <button class="review press" data-intro class:empty={!inReview} onclick={() => (inReview ? start('review') : router.push({ name: 'review' }))}>
@@ -184,6 +194,19 @@
   nav button,
   .resume-card {
     background: var(--bg);
+  }
+  .arrow .ring {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent);
+    border-top-color: var(--accent);
+    animation: hSpin 0.8s linear infinite;
+  }
+  @keyframes hSpin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   /* 見出しの語が1つずつ下からせり上がる（枠の外は見せない） */
   .hw {

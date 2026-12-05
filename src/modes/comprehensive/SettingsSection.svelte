@@ -67,7 +67,7 @@
     <div class="ui-line"><span>使う声</span>{#if canSpeak()}<button class="test" onclick={() => speak('Kia ora! Welcome to New Zealand.', undefined, { rate: s.rate, langs: VOICE_LANGS })}>試しに聞く</button>{/if}</div>
     <span class="ui-hint">
       {#if !canSpeak()}この端末では音声を使えません。聞き取りは文字で確認します。
-      {:else if store.settings.ttsEngine === 'kokoro'}AI 音声（設定の「読み上げの声」）。声が「自動」ならイギリス英語の Emma で読みます。端末の声は AI 音声が使えないときの予備です{#if voice}（{voice}）{/if}
+      {:else if store.settings.ttsEngine === 'kokoro'}AI 音声（アメリカ英語の女性の声。設定の「読み上げの声」で選べます）。端末の声は AI 音声が使えないときの予備です{#if voice}（{voice}）{/if}
       {:else if voice}{voice}（英語の声 {count} 種類。ニュージーランド → イギリス → ほかの英語の順に選びます）
       {:else}英語の声が見つかりません（端末の設定で英語の音声を追加すると使えます）{/if}
     </span>

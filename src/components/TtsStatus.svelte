@@ -1,99 +1,64 @@
 <script lang="ts">
-  // AI 音声の準備の知らせ（画面の下に小さく）。読み上げを待っている間と、設定から先にダウンロードしている間だけ出す。
-  // 準備ができたら静かに消える。失敗したら「端末の声で読みます」と少しのあいだ出す
+  // AI 音声の作業中の知らせ: 画面のいちばん上に細い線（ほかのボタン・文字に重ならない）。
+  // ダウンロード・準備中は進み具合、音声を作っている間は流れる線。押したボタンにも回る弧が出る
   import { tts } from '../core/tts.svelte.ts';
   import { store } from '../core/store.svelte.ts';
 
   let { force = false }: { force?: boolean } = $props();
-  let failShown = $state(false);
-  let lastStatus = '';
-  $effect(() => {
-    const s = tts.status;
-    if (s === 'error' && lastStatus === 'loading') {
-      failShown = true;
-      setTimeout(() => (failShown = false), 4000);
-    }
-    lastStatus = s;
-  });
-  // 音声を作っているのが 0.8 秒より長いときだけ「作成中」を出す（すぐ鳴るときはちらつかせない）
-  let genLong = $state(false);
-  $effect(() => {
-    if (tts.waiting && tts.status === 'ready') {
-      const t = setTimeout(() => (genLong = true), 800);
-      return () => clearTimeout(t);
-    }
-    genLong = false;
-  });
-  const generating = $derived(genLong && tts.waiting && tts.status === 'ready');
-  const show = $derived(store.settings.ttsEngine === 'kokoro' && ((tts.status === 'loading' && (tts.waiting || force)) || failShown || generating));
+  const loading = $derived(tts.status === 'loading' && (tts.waiting || force));
+  const generating = $derived(tts.waiting && tts.status === 'ready');
+  const show = $derived(store.settings.ttsEngine === 'kokoro' && (loading || generating));
 </script>
 
 {#if show}
-  <div class="ts" role="status" aria-live="polite">
-    {#if failShown}
-      <span>AI 音声を使えないため、端末の声で読みます</span>
-    {:else if generating}
-      <span class="spin" aria-hidden="true"></span>
-      <span>音声を作成中…</span>
-    {:else}
-      <span class="ring" style:--tp={tts.progress} aria-hidden="true"></span>
-      <span>音声モデルをダウンロード・準備中… <b class="en">{Math.round(tts.progress * 100)}%</b></span>
-    {/if}
+  <div class="tl" class:ind={!loading} role="progressbar" aria-label={loading ? `音声モデルを準備中 ${Math.round(tts.progress * 100)}%` : '音声を作成中'} aria-valuenow={loading ? Math.round(tts.progress * 100) : undefined}>
+    <span style:transform={loading ? `scaleX(${Math.max(0.03, tts.progress)})` : undefined}></span>
   </div>
 {/if}
 
 <style>
-  .ts {
+  .tl {
     position: fixed;
-    left: 50%;
-    bottom: calc(var(--pad-bottom) + 6px);
-    translate: -50% 0;
+    left: 0;
+    right: 0;
+    top: env(safe-area-inset-top, 0px);
+    height: 3px;
     z-index: 900;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 14px 8px 10px;
-    border-radius: 999px;
-    border: 2px solid var(--ink);
-    background: var(--bg);
-    color: var(--text);
-    font-size: 12px;
-    font-weight: 700;
-    white-space: nowrap;
+    overflow: hidden;
     pointer-events: none;
-    animation: tsIn 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    animation: tlIn 0.3s ease-out;
   }
-  @keyframes tsIn {
+  @keyframes tlIn {
     from {
       opacity: 0;
-      transform: translateY(10px);
     }
   }
-  .ring {
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    background: conic-gradient(var(--accent) calc(var(--tp, 0) * 360deg), var(--fill) 0);
+  .tl > span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left;
+    transition: transform 0.3s ease-out;
   }
-  .spin {
-    width: 16px;
-    height: 16px;
-    border-radius: 50%;
-    border: 2.5px solid var(--fill);
-    border-top-color: var(--accent);
-    animation: spin 0.9s linear infinite;
+  /* 作っている間: 短い線が左から右へ流れる */
+  .tl.ind > span {
+    width: 35%;
+    animation: flow 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
-  @keyframes spin {
+  @keyframes flow {
+    from {
+      transform: translateX(-100%);
+    }
     to {
-      transform: rotate(360deg);
+      transform: translateX(290%);
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .spin {
+    .tl.ind > span {
       animation: none;
-    }
-    .ts {
-      animation: none;
+      width: 100%;
+      opacity: 0.6;
     }
   }
 </style>

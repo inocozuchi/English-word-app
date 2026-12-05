@@ -2,7 +2,8 @@
   // 設定 → 読み上げの声（AI 音声 kokoro / 端末の声、声の種類、計算のしかた、先にダウンロード、試しに聞く）
   import Segmented from './Segmented.svelte';
   import { store, updateSettings } from '../core/store.svelte.ts';
-  import { tts, AI_VOICES, aiSupported, preloadVoice, modelFiles, speak, stopSpeaking, ttsBusy, ttsWorking, runDiagnosis, type DiagStep } from '../core/tts.svelte.ts';
+  import { tts, AI_VOICES, aiSupported, preloadVoice, modelFiles, speak, stopSpeaking, ttsBusy, ttsWorking, runDiagnosis, pregen, pregenerateAll, stopPregenerate, storeStats, clearStore, type DiagStep } from '../core/tts.svelte.ts';
+  import { activeMode } from '../core/store.svelte.ts';
   import { onMount } from 'svelte';
 
   const s = $derived(store.settings);
@@ -19,6 +20,28 @@
   $effect(() => {
     if (tts.status === 'ready') refreshCache();
   });
+  // 全部の音声を先に作る（今のモード）
+  const mode = $derived(activeMode());
+  let saved = $state({ count: 0, bytes: 0 });
+  const refreshSaved = () => storeStats().then((x) => (saved = x));
+  onMount(() => {
+    refreshSaved();
+  });
+  $effect(() => {
+    // 作っている間は 3 件ごとに保存の数を数え直す
+    if (pregen.running && pregen.done % 3 === 0) refreshSaved();
+    if (!pregen.running) refreshSaved();
+  });
+  let clearArmed = $state(false);
+  function clearAll() {
+    if (!clearArmed) {
+      clearArmed = true;
+      setTimeout(() => (clearArmed = false), 3500);
+      return;
+    }
+    clearArmed = false;
+    clearStore().then(refreshSaved);
+  }
   // 音声の診断
   let steps = $state<DiagStep[]>([]);
   let diagRunning = $state(false);
@@ -77,7 +100,7 @@
         <div class="chips" role="radiogroup" aria-label="AI 音声の声">
           {#each AI_VOICES as v}
             <button class="chip press" role="radio" aria-checked={s.ttsVoice === v.id} class:on={s.ttsVoice === v.id} onclick={() => updateSettings({ ttsVoice: v.id })} title={v.sub}>
-              <span class="en">{v.label}</span><small>{v.sub.split('、')[0]}</small>
+              <span class="en">{v.label}</span><small>{v.sub}</small>
             </button>
           {/each}
         </div>
@@ -91,9 +114,29 @@
           {#if tts.status !== 'ready'}
             <button class="sec press" disabled={tts.status === 'loading'} onclick={() => preloadVoice()}>{tts.status === 'error' ? 'もう一度読み込む' : cached ? '読み込む' : '先にダウンロード（Wi-Fi で）'}</button>
           {/if}
-          <button class="pri press" disabled={ttsBusy() || ttsWorking()} onclick={sample}>{ttsWorking() && tts.status === 'ready' ? '作成中…' : '試しに聞く'}</button>
+          <button class="pri press" class:working={ttsWorking()} disabled={ttsWorking()} onclick={sample}>
+            {#if ttsWorking()}<span class="spin" aria-hidden="true"></span>{tts.status === 'loading' ? `準備中 ${Math.round(tts.progress * 100)}%` : '作成中…'}{:else}試しに聞く{/if}
+          </button>
         </div>
       </div>
+      {#if mode.speechTexts}
+        <div class="ui-item col">
+          <div class="ui-line"><span>全部の音声を先に作る</span><span class="st">{saved.count.toLocaleString()}件・{(saved.bytes / 1024 / 1024).toFixed(0)}MB 保存</span></div>
+          <p class="ui-hint">「{mode.title}」の英文をすべて先に作ってこの端末に保存します（クイズ中に待たない・オフラインでも鳴る）。大事な順（聞き取り→単語→例文）に作り、途中でやめても作った分は残ります。アプリを開いている間だけ進みます（Wi-Fi・充電中がおすすめ）</p>
+          {#if pregen.running || pregen.total}
+            <div class="bar" aria-hidden="true"><span style="transform: scaleX({pregen.total ? pregen.done / pregen.total : 0})"></span></div>
+            <p class="ui-hint pg">{pregen.message || `${pregen.done.toLocaleString()} / ${pregen.total.toLocaleString()}（新しく作った ${pregen.made.toLocaleString()}${pregen.failed ? `・失敗 ${pregen.failed}` : ''}）`}</p>
+          {/if}
+          <div class="acts">
+            {#if saved.count}<button class="sec press" class:armed={clearArmed} disabled={pregen.running} onclick={clearAll}>{clearArmed ? 'もう一度で消す' : '保存した音声を消す'}</button>{/if}
+            {#if pregen.running}
+              <button class="sec press" onclick={stopPregenerate}><span class="spin" aria-hidden="true"></span>止める</button>
+            {:else}
+              <button class="pri press" onclick={() => pregenerateAll(() => mode.speechTexts!())}>{pregen.total && pregen.done < pregen.total ? '続きを作る' : '作り始める'}</button>
+            {/if}
+          </div>
+        </div>
+      {/if}
       <div class="ui-item col">
         <div class="ui-line"><span>計算のしかた</span></div>
         <Segmented options={[{ value: 'wasm', label: 'WASM（安定）' }, { value: 'webgpu', label: 'WebGPU を試す' }]} value={s.ttsDevice} onchange={(v) => updateSettings({ ttsDevice: v })} />
@@ -189,6 +232,32 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
+  }
+  .pg {
+    font-variant-numeric: tabular-nums;
+  }
+  .spin {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    margin-right: 6px;
+    vertical-align: -2px;
+    border-radius: 50%;
+    border: 2.5px solid color-mix(in srgb, currentColor 30%, transparent);
+    border-top-color: currentColor;
+    animation: vsSpin 0.8s linear infinite;
+  }
+  @keyframes vsSpin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .sec.armed {
+    background: var(--ink);
+    color: var(--bg);
+  }
+  .pri.working {
+    opacity: 1;
   }
   .chip {
     display: flex;

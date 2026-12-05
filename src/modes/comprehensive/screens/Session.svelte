@@ -339,12 +339,12 @@
         <h2 class="display">{#if summary.left}Good <span class="acc">work</span>{:else}All <span class="acc">done</span>{/if}</h2>
         <div class="kpi">
           <div><b class="en"><Num value={summary.answered} delay={300} /></b><span>答えた問題</span></div>
-          <div><b class="en"><Num value={summary.answered ? Math.round((summary.ok / summary.answered) * 100) : 0} delay={420} /><small>%</small></b><span>正解（自己採点を含む）</span></div>
+          <div><b class="en"><Num value={summary.answered ? Math.round((summary.ok / summary.answered) * 100) : 0} delay={420} /><small>%</small></b><span>正解</span></div>
           <div><b class="en"><Num value={Math.max(1, minutesDone)} delay={540} /></b><span>学習した分</span></div>
         </div>
         <ul class="facts">
           {#if summary.learned}<li>新しく学んだ項目 {summary.learned}</li>{/if}
-          <li>自動で正解 {summary.auto} · 自己採点 {summary.self}{#if summary.audioNA} · 音声なし {summary.audioNA}（聞き取りとしては記録しません）{/if}</li>
+          <li>正解 {summary.auto}{#if summary.self} · 前の版の自己採点 {summary.self}{/if}{#if summary.audioNA} · 音声なし {summary.audioNA}（聞き取りとしては記録しません）{/if}</li>
           {#if summary.left}<li>残り {summary.left} 件は次回に繰り越します（必須の教材は消化済みにしません）</li>{/if}
           <li>まちがえた問題は、忘却曲線に合わせて復習に出ます</li>
         </ul>
@@ -408,6 +408,12 @@
   }
   .flag {
     color: var(--text3);
+  }
+  /* 右側（一時停止・報告）は横に並べる（縦に積むとヘッダーが2段になって進み具合の棒と重なる） */
+  .right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
   }
   .mid {
     display: flex;
