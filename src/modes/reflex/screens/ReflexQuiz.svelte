@@ -605,6 +605,20 @@
       align-self: center;
       max-height: 100%;
     }
+    /* 図の選択肢は高さを4つ（2×2 なら2段）で分け合う（図の元の高さで伸びて重ならないように） */
+    .imgq > .choices {
+      align-self: stretch;
+      height: 100%;
+      min-height: 0;
+    }
+    .imgq .choices .ch {
+      min-height: 0;
+      overflow: hidden;
+    }
+    .imgq .choices .ch img {
+      min-height: 0;
+      max-height: 100%;
+    }
   }
   /* 正誤の行（場所は最初から確保。問題文が動かない） */
   .fb {

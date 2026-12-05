@@ -860,6 +860,10 @@
       padding-top: 6px;
       padding-bottom: 6px;
     }
+    /* まちがえた選択肢は上に「あなたの答え」を置くので、上をあけたまま（重ならない） */
+    .card > :global(.choices button.wrong) {
+      padding-top: 20px;
+    }
   }
 
   .empty {

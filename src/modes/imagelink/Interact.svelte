@@ -359,8 +359,12 @@
     border-color: var(--ink);
     color: var(--text);
   }
+  /* 使った語は場所を残して点線の枠に（ほかの語が動かず、どこが空いたか分かる） */
   .tok.used {
-    opacity: 0;
+    border-style: dashed;
+    border-color: var(--line-strong);
+    color: transparent;
+    background: transparent;
     pointer-events: none;
   }
 
