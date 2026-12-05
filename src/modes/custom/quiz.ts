@@ -53,8 +53,8 @@ export function normalizeCustomSettings(raw: unknown): CustomSettings {
   return { words: words.filter((w) => !gone[w.id]), patterns: ps.length ? [...new Set<Pattern>(ps)] : ['ej', 'je'], ...(Object.keys(gone).length ? { gone } : {}) };
 }
 
-/** 照合用（大文字小文字・前後の空白・文末の句読点・連続する空白は無視） */
-export const normWord = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/[.!?。！？]+$/, '').replace(/\s+/g, ' ');
+/** 照合用（大文字小文字・空白（すべて）・文末の句読点は区別しない。take off = Take Off = takeoff） */
+export const normWord = (s: string) => s.normalize('NFKC').trim().toLowerCase().replace(/[.!?。！？]+$/, '').replace(/\s+/g, '');
 
 /** 新しい語の ID（時刻＋乱数） */
 export const newId = (now = Date.now(), rnd = Math.random()) => `w${now.toString(36)}${Math.floor(rnd * 1e6).toString(36)}`;

@@ -86,7 +86,8 @@ const arr = <T>(v: unknown, ok: (x: any) => boolean): T[] => (Array.isArray(v) ?
 export function normalizeIlSettings(raw: unknown): IlSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
   return {
-    method: METHODS.some((m) => m.id === r.method) ? r.method : 'srs',
+    // フラッシュカード（覚えた／もう一度＝自分で判定）はなくした
+    method: METHODS.some((m) => m.id === r.method) && r.method !== 'flash' ? r.method : 'srs',
     chapter: Number.isInteger(r.chapter) && r.chapter >= 1 && r.chapter <= 187 ? r.chapter : 1,
     totalCount: (TOTAL_COUNTS as readonly number[]).includes(r.totalCount) ? r.totalCount : 10,
     parts: arr<number>(r.parts, (x) => (PARTS as readonly number[]).includes(x)).sort(),

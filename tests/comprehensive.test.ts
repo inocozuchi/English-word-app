@@ -390,3 +390,12 @@ describe('診断（Day0 / Day60）', () => {
     expect(cmp.some((c) => c.domain === 'vocabulary')).toBe(true);
   });
 });
+
+describe('採点: 大文字小文字・空白は区別しない', () => {
+  it('student / Student / STUDENT / stu dent は同じ、students は違う', () => {
+    for (const x of ['student', 'Student', 'STUDENT', ' stu dent ', 'student.']) expect(autoGrade(x, ['student']).verdict).toBe('correct');
+    expect(autoGrade('students', ['student']).verdict).toBe('mismatch');
+    expect(autoGrade('I am a student', ['I’m a student.']).verdict).toBe('correct');
+    expect(autoGrade('He is not ready', ['He is ready']).verdict).toBe('mismatch');
+  });
+});

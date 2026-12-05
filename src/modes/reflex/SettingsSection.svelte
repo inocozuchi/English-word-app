@@ -18,7 +18,7 @@
 
 <h2 class="ui-h2">出題方法</h2>
 <div class="ui-group" role="radiogroup" aria-label="出題方法">
-  {#each METHODS as m}
+  {#each METHODS.filter((x) => x.id !== 'cards') as m}
     <button class="ui-item row" role="radio" aria-checked={s.method === m.id} onclick={() => { updateModeSettings(reflexMode, { method: m.id }); haptic('light'); }}>
       <span class="ui-txt"><span class="mn">{m.label}</span><span class="ui-hint">{m.desc}</span></span>
       <span class="radio" class:on={s.method === m.id}></span>

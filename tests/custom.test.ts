@@ -13,7 +13,8 @@ describe('自由英単語', () => {
     expect(normalizeCustomSettings(undefined)).toEqual({ words: [], patterns: ['ej', 'je'] });
   });
   it('照合用の正規化', () => {
-    expect(normWord('  Take  Off. ')).toBe('take off');
+    expect(normWord('  Take  Off. ')).toBe('takeoff');
+    expect(normWord('STUDENT')).toBe(normWord('stu dent'));
     expect(normWord('ＡＢＣ')).toBe('abc');
   });
   it('まとめて追加の読み取り', () => {
@@ -64,7 +65,7 @@ import { typingOf } from '../src/core/storage.ts';
 describe('文字入力と自己採点', () => {
   it('自己採点を出さないとき「頭の中で」は「出さない」と同じ', () => {
     expect(typingOf({ typing: 'self', selfGrade: false })).toBe('skip');
-    expect(typingOf({ typing: 'self', selfGrade: true })).toBe('self');
+    expect(typingOf({ typing: 'skip', selfGrade: false })).toBe('skip');
     expect(typingOf({ typing: 'on', selfGrade: false })).toBe('on');
   });
 });

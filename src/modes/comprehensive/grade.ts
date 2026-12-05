@@ -1,8 +1,8 @@
 // 採点（UI に依存しない。tests/comprehensive.test.ts）
 // 正規化するのは「意味の変わらない違い」だけ:
 //   大文字小文字・空白・文末の句読点（. ? ! 。）・前後の引用符・語中のカンマ・カーリー引用符・明示的な短縮形（I'm = I am など）
-// 否定・時制・単数複数・冠詞などの違いは正規化しない（違えば「一致しない」→ 模範解答と比べて自己採点）。
-// 一致しないことは「不正解」と同じではない。自由に書く問題（言い換えなど）は必ず自己採点にする。
+// 空白は比べるときにすべて取る（あってもなくても同じ）。否定・時制・単数複数・冠詞などの違いは正規化しない（違えば不正解）。
+// 自分で正誤を決める問題（言い換え・会話の返答）は出さない。
 
 const N_T: Record<string, string> = {
   "can't": 'can not',
@@ -59,15 +59,17 @@ export function normJa(s: string): string {
 export const normalize = (s: string) => (hasJa(s) ? normJa(s) : normEn(s));
 
 export type AutoVerdict = 'correct' | 'mismatch' | 'empty';
+/** 比べるときは空白をすべて取る（student / Student / STUDENT / stu dent は同じ） */
+const squash = (s: string) => s.replace(/\s+/g, '');
 
 /** 入力が登録された答えのどれかに一致するか */
 export function autoGrade(input: string, accepted: readonly string[]): { verdict: AutoVerdict; matched?: string } {
   if (!input.trim()) return { verdict: 'empty' };
-  const n = normalize(input);
-  for (const a of accepted) if (normalize(a) === n) return { verdict: 'correct', matched: a };
+  const n = squash(normalize(input));
+  for (const a of accepted) if (squash(normalize(a)) === n) return { verdict: 'correct', matched: a };
   // 日本語で答える問題に英語で答えた・その逆は、それぞれの正規化でもう一度比べる
-  const en = normEn(input), ja = normJa(input);
-  for (const a of accepted) if (normEn(a) === en || normJa(a) === ja) return { verdict: 'correct', matched: a };
+  const en = squash(normEn(input)), ja = normJa(input);
+  for (const a of accepted) if (squash(normEn(a)) === en || normJa(a) === ja) return { verdict: 'correct', matched: a };
   return { verdict: 'mismatch' };
 }
 

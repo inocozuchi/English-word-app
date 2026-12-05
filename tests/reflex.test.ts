@@ -202,8 +202,9 @@ describe('出題方法', () => {
     expect(keys).toHaveLength(20);
     expect(new Set(keys)).toEqual(new Set(QS.slice(10, 30).map((q) => q.id)));
   });
-  it('暗記カードはカードの id、タイムアタックは全問', () => {
-    const c = normalizeReflexSettings({ method: 'cards' });
+  it('暗記カード（自分で判定）は選べない＝ウォームアップに。タイムアタックは全問', () => {
+    expect(normalizeReflexSettings({ method: 'cards' }).method).toBe('warmup');
+    const c = { ...normalizeReflexSettings({}), method: 'cards' as const };
     expect(reflexCandidates(pool, c).map((x) => x.key).every((k) => CARDS.some((cd) => cd.id === k))).toBe(true);
     const a = normalizeReflexSettings({ method: 'attack' });
     expect(reflexPick(reflexCandidates(pool, a), {}, a, 100, rng())).toHaveLength(QS.length);

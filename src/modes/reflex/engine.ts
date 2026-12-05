@@ -193,7 +193,8 @@ export interface ReflexSettings {
 export function normalizeReflexSettings(raw: unknown): ReflexSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, any>;
   return {
-    method: METHODS.some((m) => m.id === r.method) ? r.method : 'warmup',
+    // 暗記カード（すぐ出た／あやしい／出ない＝自分で判定）はなくした
+    method: METHODS.some((m) => m.id === r.method) && r.method !== 'cards' ? r.method : 'warmup',
     group: GROUPS.includes(r.group) ? r.group : GROUPS[0],
   };
 }

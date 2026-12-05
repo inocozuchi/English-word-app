@@ -16,7 +16,11 @@
 
   let { form = 'baseline' }: { form?: 'baseline' | 'final' } = $props();
   loadComp().catch(() => {});
-  const f = $derived(comp.index?.d.diagnostics.find((x) => x.id === form));
+  // 自己採点の問題は出さない（採点はすべて自動。一致しなければ不正解）
+  const f = $derived.by(() => {
+    const x = comp.index?.d.diagnostics.find((d) => d.id === form);
+    return x ? { ...x, questions: x.questions.filter((q) => q.scoring !== 'self') } : undefined;
+  });
   const st = $derived(extra().diag?.[form]);
   const other = $derived(form === 'final' ? 'baseline' : 'final');
   const s = $derived(modeSettings(compMode));
@@ -26,7 +30,15 @@
   const q = $derived(f && st && !st.finishedAt ? f.questions[st.cursor] : undefined);
   const answering = $derived(!!q);
   const rating = $derived(!!f && !!st && !st.finishedAt && st.cursor >= f.questions.length);
-  const toRate = $derived(f && st ? f.questions.filter((x) => st.answers[x.id]?.v === 'mismatch' || st.answers[x.id]?.v === 'self') : []);
+  const toRate = $derived(f && st ? f.questions.filter((x) => (st.answers[x.id]?.v === 'mismatch' || st.answers[x.id]?.v === 'self') && st.answers[x.id]?.selfOk === undefined) : []);
+  // 前の版で途中まで答えて判定待ちのものは、不正解として結果へ
+  $effect(() => {
+    if (rating && st) {
+      const answers = { ...st.answers };
+      for (const x of toRate) answers[x.id] = { ...answers[x.id], selfOk: false };
+      save({ ...st, answers, finishedAt: Date.now() });
+    }
+  });
 
   function save(next: DiagState) {
     patchExtra((x) => ({ ...x, diag: { ...(x.diag ?? {}), [form]: next } }));
@@ -38,7 +50,10 @@
   function answer(a: DiagAnswer) {
     if (!st || !q) return;
     stopSpeaking();
-    save({ ...st, cursor: st.cursor + 1, answers: { ...st.answers, [q.id]: a } });
+    // 一致しなかった答えはそのまま不正解（自分で判定しない）。最後の問題なら結果へ
+    const done = f && st.cursor + 1 >= f.questions.length;
+    const graded = a.v === 'mismatch' ? { ...a, selfOk: false } : a;
+    save({ ...st, cursor: st.cursor + 1, answers: { ...st.answers, [q.id]: graded }, ...(done ? { finishedAt: Date.now() } : {}) });
     text = '';
     plays = 0;
     shownAt = performance.now();
@@ -135,7 +150,7 @@
         {/each}
       </tbody>
     </table>
-    <p class="muted">正答率 =（自動で一致＋自己採点で合っていた）÷（音声不可を除いた問題数）。自己採点の分は別に表示しています。</p>
+    <p class="muted">正答率 = 自動で一致した数 ÷（音声不可を除いた問題数）。大文字小文字・空白は区別しません。</p>
     {#if cmp.length}
       <h2 class="ui-h2">Day0 と Day60 の比較（両方で答えた分野）</h2>
       <ul class="cmp">
@@ -148,7 +163,7 @@
       {@const a = st.answers[x.id]}
       <div class="rv">
         <p class="rp">{x.prompt}</p>
-        <p class="mine">{a?.v === 'skipped' || !a ? '未回答' : a.v === 'audio-unavailable' ? '音声不可' : a.given}{a?.v === 'auto' ? ' ◯' : a?.selfOk ? ' ◯（自己採点）' : a && (a.v === 'mismatch' || a.v === 'self') ? ' ×（自己採点）' : ''}</p>
+        <p class="mine">{a?.v === 'skipped' || !a ? '未回答' : a.v === 'audio-unavailable' ? '音声不可' : a.given}{a?.v === 'auto' ? ' ◯' : a && (a.v === 'mismatch' || a.v === 'self') ? ' ×' : ''}</p>
         <p class="model en">{x.acceptedAnswers.join(' / ')}</p>
         {#if x.audioText}<p class="model en">音声：{x.audioText}</p>{/if}
       </div>
