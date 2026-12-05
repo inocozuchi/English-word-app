@@ -175,3 +175,40 @@ describe('読み上げ（AI 音声と予備の端末の声）', () => {
     expect(core.waiting).toBe(false);
   });
 });
+
+describe('読み上げ: すばやく押し直したとき', () => {
+  it('前の読み上げの生成は取り消し（後の読み上げを待たせない）、エラーにしない', async () => {
+    const signals: AbortSignal[] = [];
+    const logs: string[] = [];
+    let release: (() => void) | null = null;
+    const core = new TtsCore({
+      useAi: () => true,
+      loadEngine: async () => ({
+        device: 'wasm',
+        generate: (text, _v, speed, _p, signal) =>
+          new Promise((ok, ng) => {
+            if (signal) signals.push(signal);
+            signal?.addEventListener('abort', () => ng(Object.assign(new Error('abort'), { name: 'AbortError' })));
+            release = () => ok({ audio: new Float32Array([0.5, speed]), rate: 24000 });
+          }),
+      }),
+      play: (_c, end) => (setTimeout(end, 0), { stop() {} }),
+      unlock() {},
+      webSpeak: () => logs.push('web'),
+      webStop() {},
+      onState() {},
+      log: (m) => logs.push(m),
+    });
+    core.speak('one');
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    core.speak('two');
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[1].aborted).toBe(false);
+    (release as unknown as () => void)();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(logs).toEqual([]); // 取り消しはエラーにも端末の声にもしない
+  });
+});

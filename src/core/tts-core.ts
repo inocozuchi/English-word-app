@@ -12,7 +12,7 @@ export interface Clip {
 export interface EngineLike {
   device: string;
   /** prio: 押した読み上げ 2・次の問題を先に作る 1・全部を先に作る 0（Worker の中で高い順に作る） */
-  generate(text: string, voice: string, speed: number, prio?: number): Promise<Clip>;
+  generate(text: string, voice: string, speed: number, prio?: number, signal?: AbortSignal): Promise<Clip>;
 }
 export interface Playing {
   stop(): void;
@@ -77,6 +77,8 @@ export class TtsCore {
   private seq = 0;
   private current: Playing | null = null;
   private pendingEnd: (() => void) | null = null;
+  /** 今の読み上げの生成（次を押したら取り消す＝待っている生成で後の読み上げを遅らせない） */
+  private abort: AbortController | null = null;
   private cache = new Map<string, Clip>();
   status: TtsStatus = 'idle';
   progress = 0;
@@ -155,6 +157,8 @@ export class TtsCore {
   /** 前の読み上げを止め、その onend を呼ぶ */
   private interrupt() {
     this.seq++;
+    this.abort?.abort();
+    this.abort = null;
     this.current?.stop();
     this.current = null;
     this.d.webStop();
@@ -217,7 +221,13 @@ export class TtsCore {
           return saved;
         }
         return this.ensure()
-          .then((e) => e.generate(text, voice, speed, 2))
+          .then((e) => {
+            // 保存の確認・読み込みを待っている間に次の読み上げが押されていたら、作らない
+            if (token !== this.seq) throw Object.assign(new Error('取り消し'), { name: 'AbortError' });
+            const ac = new AbortController();
+            this.abort = ac;
+            return e.generate(text, voice, speed, 2, ac.signal);
+          })
           .then((c) => {
             if (!audible(c)) {
               this.d.onBadAudio?.();
@@ -236,8 +246,9 @@ export class TtsCore {
         start(c);
       })
       .catch((err) => {
+        // 次の読み上げで取り消した・もう別の読み上げに変わったときは何もしない
+        if (token !== this.seq || (err as Error)?.name === 'AbortError') return;
         this.d.log('[tts] AI 音声で読めなかったので、端末の声で読みます', err);
-        if (token !== this.seq) return;
         this.waiting = false;
         this.emit();
         // 端末の声で続ける（onend はそちらで呼ばれる）

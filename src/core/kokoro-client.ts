@@ -40,9 +40,23 @@ export function loadWorkerEngine({ dtype, device, onProgress }: ClientOptions): 
         loaded = true;
         resolve({
           device: m.device,
-          generate(text, voice, speed, prio = 2) {
+          generate(text, voice, speed, prio = 2, signal) {
             return new Promise<Clip>((ok, ng) => {
+              if (signal?.aborted) return ng(new DOMException('取り消し', 'AbortError'));
               const id = ++seq;
+              // 次の読み上げを押したら、まだ始まっていない生成は取り消す
+              signal?.addEventListener(
+                'abort',
+                () => {
+                  const p = pending.get(id);
+                  if (!p) return;
+                  pending.delete(id);
+                  clearTimeout(p.timer);
+                  w.postMessage({ type: 'cancel', ids: [id] });
+                  p.ng(new DOMException('取り消し', 'AbortError'));
+                },
+                { once: true },
+              );
               // 押した読み上げは 60 秒、先に作っておく分は待ち時間も長いので 10 分まで
               const timer = window.setTimeout(
                 () => {
