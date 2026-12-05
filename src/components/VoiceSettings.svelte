@@ -27,9 +27,8 @@
   onMount(() => {
     refreshSaved();
   });
+  // 保存の数え直しは終わったときだけ（数千件あると、作るたびに数えると重くなる。作っている間は進み具合で見せる）
   $effect(() => {
-    // 作っている間は 3 件ごとに保存の数を数え直す
-    if (pregen.running && pregen.done % 3 === 0) refreshSaved();
     if (!pregen.running) refreshSaved();
   });
   let clearArmed = $state(false);
@@ -121,7 +120,7 @@
       </div>
       {#if mode.speechTexts}
         <div class="ui-item col">
-          <div class="ui-line"><span>全部の音声を先に作る</span><span class="st">{saved.count.toLocaleString()}件・{saved.bytes < 10 * 1024 * 1024 ? (saved.bytes / 1024 / 1024).toFixed(1) : (saved.bytes / 1024 / 1024).toFixed(0)}MB 保存</span></div>
+          <div class="ui-line"><span>全部の音声を先に作る</span><span class="st">{(saved.count + (pregen.running ? pregen.made : 0)).toLocaleString()}件・{saved.bytes < 10 * 1024 * 1024 ? (saved.bytes / 1024 / 1024).toFixed(1) : (saved.bytes / 1024 / 1024).toFixed(0)}MB 保存</span></div>
           <p class="ui-hint">「{mode.title}」の英文をすべて先に作ってこの端末に保存します（クイズ中に待たない・オフラインでも鳴る）。大事な順（総合英語は聞き取り→単語→例文）に作り、途中でやめても作った分は残ります。アプリを開いている間だけ進みます（Wi-Fi・充電中がおすすめ）</p>
           {#if pregen.running || pregen.total}
             <div class="bar" aria-hidden="true"><span style="transform: scaleX({pregen.total ? pregen.done / pregen.total : 0})"></span></div>
