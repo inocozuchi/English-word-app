@@ -1,6 +1,7 @@
-// AI 音声（kokoro-js / onnx-community/Kokoro-82M-v1.0-ONNX）。必要になったときだけ読み込む（別チャンク）。
+// AI 音声（kokoro-js / onnx-community/Kokoro-82M-v1.0-ONNX）。Web Worker（kokoro.worker.ts）の中だけで使う
+// （モデルの読み込み・生成は数秒かかり、画面と同じスレッドで動かすと画面が固まるため）。
 // モデル（q8 で約90MB）は transformers.js が Cache API（transformers-cache）に、声は kokoro-js が（kokoro-voices）に保存するので、
-// 2回目からはダウンロードしない。ONNX Runtime の wasm は CDN から読み、Service Worker が保存する（オフラインでも使える）。
+// 2回目からはダウンロードしない。ONNX Runtime の wasm はアプリと一緒に配り、Service Worker が保存する（オフラインでも使える）。
 import { KokoroTTS, env } from 'kokoro-js';
 import { env as hfEnv } from '@huggingface/transformers';
 // ONNX Runtime（wasm と読み込み用の .mjs）はアプリと一緒に配る（既定では CDN の jsdelivr から読むので、オフラインで使えない）。
@@ -8,7 +9,7 @@ import { env as hfEnv } from '@huggingface/transformers';
 import ortMjs from '../../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.mjs?url';
 import ortWasm from '../../node_modules/@huggingface/transformers/dist/ort-wasm-simd-threaded.jsep.wasm?url';
 
-(env as unknown as { wasmPaths: unknown }).wasmPaths = { mjs: new URL(ortMjs, location.href).href, wasm: new URL(ortWasm, location.href).href };
+(env as unknown as { wasmPaths: unknown }).wasmPaths = { mjs: new URL(ortMjs, self.location.href).href, wasm: new URL(ortWasm, self.location.href).href };
 
 export const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 export type KDevice = 'webgpu' | 'wasm';

@@ -16,7 +16,7 @@ function walk(dir: string): string[] {
 }
 
 /** 使うときだけ読むファイル（AI 音声） */
-const LAZY = /^assets\/(kokoro-|ort-wasm|transformers)/;
+const LAZY = /^assets\/(kokoro|ort-wasm|transformers)/;
 
 const SW = (version: string, assets: string[], lazy: string[]) => `// 自動生成（scripts/vite-plugin-sw.ts）
 const CACHE = 'ety-${version}';
