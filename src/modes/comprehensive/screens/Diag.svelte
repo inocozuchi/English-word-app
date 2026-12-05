@@ -143,10 +143,10 @@
   {:else if st.finishedAt}
     <h2 class="ui-h2">分野ごとの結果</h2>
     <table class="tbl">
-      <thead><tr><th>分野</th><th>正答率</th><th>自動</th><th>自己</th><th>未回答</th><th>音声不可</th></tr></thead>
+      <thead><tr><th>分野</th><th>正答率</th><th>正解</th><th>不正解</th><th>未回答</th><th>音声不可</th></tr></thead>
       <tbody>
         {#each scores as sc}
-          <tr><td>{DOMAIN_LABEL[sc.domain]}</td><td class="en"><b>{pct(sc.rate)}</b></td><td class="en">{sc.auto}</td><td class="en">{sc.self}/{sc.selfRated}</td><td class="en">{sc.skipped}</td><td class="en">{sc.audioNA}</td></tr>
+          <tr><td>{DOMAIN_LABEL[sc.domain]}</td><td class="en"><b>{pct(sc.rate)}</b></td><td class="en">{sc.auto}</td><td class="en">{sc.selfRated - sc.self}</td><td class="en">{sc.skipped}</td><td class="en">{sc.audioNA}</td></tr>
         {/each}
       </tbody>
     </table>
