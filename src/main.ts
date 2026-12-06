@@ -7,6 +7,7 @@ import { requestPersist } from './core/storage.ts';
 import { boot } from './core/boot.ts';
 import { initSync } from './sync/sync.svelte.ts';
 import { initTts } from './core/tts.svelte.ts';
+import { initUpdate } from './core/update.svelte.ts';
 
 // 単語データ（別チャンク）を最初に読み込み始める
 loadData();
@@ -24,6 +25,8 @@ boot();
 initSync();
 // AI 音声のモデルが保存済みなら裏で読み込んでおく
 initTts();
+// 新しい版が入って古い版のファイルが読めないときは、ホームなどで1回だけ読み直す
+initUpdate();
 
 requestPersist();
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
