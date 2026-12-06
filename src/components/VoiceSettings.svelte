@@ -223,6 +223,7 @@
     font-size: 13px;
   }
   .dt small {
+    white-space: pre-line;
     font-size: 11px;
     color: var(--text2);
     line-height: 1.5;

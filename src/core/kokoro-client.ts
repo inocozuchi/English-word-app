@@ -28,7 +28,7 @@ export function loadWorkerEngine({ dtype, device, onProgress }: ClientOptions): 
       pending.clear();
     };
     w.onerror = (e) => {
-      const why = `AI 音声の Worker が止まりました（${e.message || 'メモリ不足の可能性'}）`;
+      const why = loaded ? `AI 音声の Worker が止まりました（${e.message || 'メモリ不足の可能性'}）` : `AI 音声の Worker を起動できませんでした（${e.message || 'ファイルを読み込めませんでした'}）`;
       failAll(why);
       if (!loaded) reject(new Error(why));
       e.preventDefault();

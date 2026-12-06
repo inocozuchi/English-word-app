@@ -3,9 +3,10 @@
 //   設定で「端末の声」にしたとき・対応していないとき・読み込みや生成に失敗したときは Web Speech API（core/speech-web.ts）。
 //   初めて使うときはモデル（約90MB）をダウンロードするので、その間は読み上げボタンに「準備中」と進み具合を出す。
 import { store } from './store.svelte.ts';
-import { TtsCore, voiceFor, audible as audibleClip, type Clip, type SpeakOpts, type TtsStatus } from './tts-core.ts';
+import { TtsCore, voiceFor, audible as audibleClip, type Clip, type SpeakOpts, type TtsStatus, type EngineLike } from './tts-core.ts';
 import { canWebSpeak, webSpeak, webStop } from './speech-web.ts';
 import { getClip, putClip, hasClip } from './tts-store.ts';
+import { requestReload, isModuleLoadError } from './update.svelte.ts';
 
 export { englishVoices, pickVoice, onVoicesChanged, canWebSpeak } from './speech-web.ts';
 export { voiceFor };
@@ -121,37 +122,81 @@ function play(c: Clip, onend: () => void, onfail: (why: string) => void) {
   };
 }
 
+/** どの方法で読み込んだか（診断に出す）と、Worker で読めなかった理由 */
+export const engineInfo = $state({ mode: '' as '' | 'worker' | 'main', workerError: '' });
+/** 時間切れつきで読み込む（進み具合が 90 秒変わらなければ失敗） */
+function withWatchdog<T>(start: (progress: (p: number) => void) => Promise<T>, onProgress: (p: number) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let timer = 0;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => reject(new Error('音声モデルの準備が止まりました（時間切れ）')), 90_000);
+    };
+    arm();
+    start((p) => {
+      arm();
+      onProgress(p);
+    }).then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+/** Worker → 画面のスレッド の順に読み込む */
+async function loadAnyEngine(onProgress: (p: number) => void): Promise<EngineLike> {
+  const device = store.settings.ttsDevice === 'webgpu' && !gpuBad ? 'auto' : 'wasm';
+  if (!mainOnly) {
+    try {
+      const e = await withWatchdog((pr) => import('./kokoro-client.ts').then(({ loadWorkerEngine }) => loadWorkerEngine({ dtype: 'q8', device, onProgress: pr })), onProgress);
+      engineInfo.mode = 'worker';
+      engineInfo.workerError = '';
+      return e;
+    } catch (err) {
+      console.error('[tts] Worker で読み込めなかったので、画面のスレッドで読み込みます', err);
+      engineInfo.workerError = String((err as Error)?.message ?? err).slice(0, 200);
+      // この端末では Worker が使えない（次からは最初から画面のスレッドで）
+      mainOnly = true;
+      try {
+        localStorage.setItem(MAIN_ONLY_KEY, BUILD);
+      } catch {
+        /* noop */
+      }
+    }
+  }
+  let e;
+  try {
+    e = await withWatchdog((pr) => import('./kokoro.ts').then(({ loadEngine }) => loadEngine({ dtype: 'q8', device, onProgress: pr })), onProgress);
+  } catch (err) {
+    // 画面のスレッドでも読めない「ファイルが読めない」失敗は、古い版の画面が動いているため → 新しい版に読み直す
+    if (isModuleLoadError(err) && isModuleLoadError(engineInfo.workerError)) requestReload();
+    throw err;
+  }
+  engineInfo.mode = 'main';
+  return { device: e.device, generate: (text, voice, speed) => e.generate(text, voice, speed) };
+}
+const MAIN_ONLY_KEY = 'eq.tts.mainOnly.v1';
+const BUILD = typeof __BUILD__ === 'string' ? __BUILD__ : 'dev';
+let mainOnly = (() => {
+  try {
+    return localStorage.getItem(MAIN_ONLY_KEY) === BUILD;
+  } catch {
+    return false;
+  }
+})();
+/** 画面のスレッドで動かしているか（先に作っておく生成は画面が止まるのでしない） */
+export const onMainThread = () => engineInfo.mode === 'main';
+
 const core = new TtsCore({
   useAi: () => store.settings.ttsEngine === 'kokoro' && aiSupported(),
-  // モデルの読み込み・生成は Web Worker の中（画面は固まらない）。進み具合が 90 秒変わらなければ失敗にする
-  loadEngine: (onProgress) =>
-    new Promise((resolve, reject) => {
-      let timer = 0;
-      const arm = () => {
-        clearTimeout(timer);
-        timer = window.setTimeout(() => reject(new Error('音声モデルの準備が止まりました（時間切れ）')), 90_000);
-      };
-      arm();
-      import('./kokoro-client.ts')
-        .then(({ loadWorkerEngine }) =>
-          loadWorkerEngine({
-            dtype: 'q8',
-            device: store.settings.ttsDevice === 'webgpu' && !gpuBad ? 'auto' : 'wasm',
-            onProgress: (p) => {
-              arm();
-              onProgress(p);
-            },
-          }),
-        )
-        .then((e) => {
-          clearTimeout(timer);
-          resolve(e);
-        })
-        .catch((err) => {
-          clearTimeout(timer);
-          reject(err);
-        });
-    }),
+  // モデルの読み込み・生成は Web Worker の中（画面は固まらない）。Worker で読めなければ画面のスレッドで読む（iPhone の Safari では
+  // Worker の中の import() が失敗することがある）。進み具合が 90 秒変わらなければ失敗にする
+  loadEngine: (onProgress) => loadAnyEngine(onProgress),
   store: { get: getClip, put: putClip, has: hasClip },
   play,
   unlock: unlockAudio,
@@ -186,6 +231,7 @@ export function speak(text: string, onend?: () => void, opts: SpeakOpts = {}) {
 }
 /** 次に読む英文を先に作っておく（モデルを読み込み済みのときだけ） */
 export function prefetchSpeech(text: string, opts: SpeakOpts = {}) {
+  if (onMainThread()) return; // 画面のスレッドで作ると画面が止まるので、押したときだけ作る
   core.prefetch(text, { ...opts, voiceSetting: store.settings.ttsVoice });
 }
 export function stopSpeaking() {
@@ -292,9 +338,14 @@ export async function runDiagnosis(step: (s: DiagStep) => void): Promise<void> {
   let engine: Awaited<ReturnType<typeof core.ensure>>;
   try {
     engine = await core.ensure();
-    step({ id: 'load', label: 'モデルの読み込み', state: 'ok', detail: `${engine.device === 'webgpu' ? 'WebGPU' : 'WASM'}・${((performance.now() - t0) / 1000).toFixed(1)}秒` });
+    step({
+      id: 'load',
+      label: 'モデルの読み込み',
+      state: 'ok',
+      detail: `${engine.device === 'webgpu' ? 'WebGPU' : 'WASM'}・${engineInfo.mode === 'main' ? '画面のスレッド（Worker が使えないため。作る間は画面が少し止まります）' : 'Worker（画面は止まりません）'}・${((performance.now() - t0) / 1000).toFixed(1)}秒${engineInfo.workerError ? `\nWorker の失敗: ${engineInfo.workerError}` : ''}`,
+    });
   } catch (e) {
-    step({ id: 'load', label: 'モデルの読み込み', state: 'ng', detail: String((e as Error)?.message ?? e).slice(0, 200) });
+    step({ id: 'load', label: 'モデルの読み込み', state: 'ng', detail: `${String((e as Error)?.message ?? e).slice(0, 200)}${engineInfo.workerError ? `\nWorker の失敗: ${engineInfo.workerError}` : ''}` });
     return;
   }
   // 6. 生成
@@ -362,6 +413,8 @@ export async function pregenerateAll(load: () => Promise<{ text: string; rate?: 
     for (const it of items) {
       if (pregenStop) break;
       const r = await core.pregen(it.text, { rate: it.rate, voiceSetting: store.settings.ttsVoice });
+      // 画面のスレッドで作っているときは、1件ごとに少し休んで画面を動かす（Worker のときは休まない）
+      if (onMainThread()) await new Promise((res) => setTimeout(res, 400));
       pregen.done++;
       if (r === 'made') pregen.made++;
       if (r === 'fail') {

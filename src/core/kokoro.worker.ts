@@ -5,6 +5,15 @@
 //               { type: 'audio', id, audio, rate }（audio は Float32Array を移す）/ { type: 'genError', id, message }
 // 生成は1つずつ。待っている依頼は prio の高い順（押した読み上げ > 先に作っておく分）。
 import { loadEngine, type Engine } from './kokoro.ts';
+import { env as hfEnv } from '@huggingface/transformers';
+
+// Safari（WebKit）: Worker の中で ONNX Runtime が複数スレッド用の入れ子の Worker を作ると読み込みに失敗することがあるので、
+// 最初から1スレッドにする（ONNX Runtime の初期化は1回きりで、失敗のあとにスレッド数を変えてもやり直せないため）
+const ua = self.navigator?.userAgent ?? '';
+if (/AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg|Android/.test(ua)) {
+  const wasm = hfEnv.backends.onnx.wasm as { numThreads?: number } | undefined;
+  if (wasm) wasm.numThreads = 1;
+}
 
 declare const self: DedicatedWorkerGlobalScope;
 
