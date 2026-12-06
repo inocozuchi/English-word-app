@@ -1314,7 +1314,7 @@ try {
     await sleep(100);
     ok((await top().locator('.sp.tts-wait').count()) === 1, 'AI 音声: 準備中は読み上げボタンに進み具合が出て押せない');
     let spoken = [];
-    for (let i = 0; i < 60 && !spoken.length; i++) {
+    for (let i = 0; i < 200 && !spoken.includes('deadline'); i++) {
       await sleep(250);
       spoken = await page.evaluate(() => window.__spoken);
     }
