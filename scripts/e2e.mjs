@@ -1292,17 +1292,14 @@ try {
     await page.context().close();
   }
 
-  // ---------- AI 音声（kokoro）が使えないときは端末の声で読む ----------
+  // ---------- AI 音声（kokoro）が読み込めないとき（端末の声は使わない。知らせて、次に押したらやり直す） ----------
   {
     const { page, top, settle } = await newPage(browser);
-    // モデルのダウンロードは試験では行わない（Hugging Face への通信を止める → 失敗して端末の声へ）
+    // モデルのダウンロードは試験では行わない（Hugging Face への通信を止める → 読み込みに失敗）
     await page.route(/huggingface\.co|hf\.co/, (r) => r.abort());
     await page.addInitScript(() => {
       window.__spoken = [];
-      speechSynthesis.speak = (u) => {
-        window.__spoken.push(u.text);
-        setTimeout(() => u.onend?.(), 30);
-      };
+      speechSynthesis.speak = (u) => window.__spoken.push(u.text);
     });
     await page.goto(URL);
     await page.evaluate(() => localStorage.setItem('eq.settings.v2', JSON.stringify({ activeMode: 'custom', modes: { custom: { words: [{ id: 'a', en: 'deadline', ja: '締め切り', added: 1 }] } } })));
@@ -1313,18 +1310,19 @@ try {
     await top().locator('.sp').first().tap();
     await sleep(100);
     ok((await top().locator('.sp.tts-wait').count()) === 1, 'AI 音声: 準備中は読み上げボタンに進み具合が出て押せない');
-    let spoken = [];
-    for (let i = 0; i < 200 && !spoken.includes('deadline'); i++) {
+    let notice = '';
+    for (let i = 0; i < 240 && !notice; i++) {
       await sleep(250);
-      spoken = await page.evaluate(() => window.__spoken);
+      notice = (await page.locator('.tn').textContent().catch(() => '')) ?? '';
     }
-    ok(spoken.includes('deadline'), `AI 音声: モデルを読み込めなければ端末の声で読む（${spoken.join(', ')}）`);
+    ok(/AI 音声を準備できませんでした/.test(notice), `AI 音声: 読み込めなければ画面の上に知らせる（${notice}）`);
+    ok((await page.evaluate(() => window.__spoken)).length === 0, 'AI 音声: 端末の声では読まない');
     ok((await top().locator('.sp.tts-wait').count()) === 0, 'AI 音声: 失敗したあとはボタンが元に戻る');
     await top().locator('button.back').tap();
     await settle();
     await page.getByRole('button', { name: '設定' }).tap();
     await settle();
-    ok((await top().getByText('読み上げの声').count()) > 0 && /使えませんでした/.test((await top().locator('.st').first().textContent()) ?? ''), '設定: AI 音声の状態（使えなかった）が分かる');
+    ok((await top().getByText('読み上げの声').count()) > 0 && /読み込めませんでした/.test((await top().locator('.st').first().textContent()) ?? ''), '設定: AI 音声の状態（読み込めなかった）が分かる');
     await page.context().close();
   }
 

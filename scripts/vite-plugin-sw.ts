@@ -1,6 +1,8 @@
 // ビルド後に dist/ の全ファイルをプリキャッシュする Service Worker（dist/sw.js）を書き出す。
 // - インストール時に全ファイルをキャッシュ → 以降は完全オフラインで動く
 // - キャッシュ優先。新しい版はバックグラウンドで取得し、次回起動から使われる
+// - 前の版のキャッシュは1つ残す（新しい版が入った瞬間にも、まだ動いている前の版の画面があとから読むファイル
+//   ＝AI 音声の部品・モードのデータを読めるように。消すとSafari では「Importing a module script failed」になる）
 // - AI 音声（kokoro のチャンク・ONNX Runtime の wasm 約21MB）は使う人だけが読むので、最初からは入れない。
 //   初めて読んだときに別のキャッシュ（eigo-ai）に入れ、以後はオフラインでも使える（モデル本体は transformers.js が保存する）
 import type { Plugin, ResolvedConfig } from 'vite';
@@ -23,16 +25,41 @@ const CACHE = 'ety-${version}';
 const AI = 'eigo-ai';
 const ASSETS = ${JSON.stringify(assets)};
 const LAZY = ${JSON.stringify(lazy)};
+const META = './__lazy-versions';
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE).then((c) => c.addAll(ASSETS))
+      // AI 音声を使っている端末なら、新しい版の AI 音声のファイルも先に入れておく（更新のあともオフラインで読める）。失敗しても入れる
+      .then(() => caches.open(AI))
+      .then((c) => c.keys().then((rs) => {
+        if (!rs.some((r) => !r.url.endsWith('__lazy-versions'))) return;
+        const have = new Set(rs.map((r) => new URL(r.url).pathname));
+        return Promise.all(LAZY.filter((f) => !have.has(new URL(f, self.registration.scope).pathname)).map((f) => fetch(f).then((r) => r.ok && c.put(f, r)).catch(() => {})));
+      }))
+      .catch(() => {})
+      .then(() => self.skipWaiting()),
+  );
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('ety-') && k !== CACHE).map((k) => caches.delete(k))))
-      // AI 音声のキャッシュから、今の版で使わなくなったファイルを消す
+      // 今の版と、その1つ前の版のキャッシュを残す（keys は作った順）
+      .then((keys) => {
+        const old = keys.filter((k) => k.startsWith('ety-') && k !== CACHE);
+        return Promise.all(old.slice(0, -1).map((k) => caches.delete(k)));
+      })
+      // AI 音声のキャッシュから、今の版と1つ前の版のどちらでも使わないファイルを消す
       .then(() => caches.open(AI))
-      .then((c) => c.keys().then((rs) => Promise.all(rs.filter((r) => !LAZY.some((f) => r.url.endsWith(f.slice(1)))).map((r) => c.delete(r)))))
+      .then(async (c) => {
+        const meta = await c.match(META).then((r) => (r ? r.json() : null)).catch(() => null);
+        const prev = meta && meta.version !== CACHE ? meta.files : meta?.prev ?? [];
+        const keep = new Set([...LAZY, ...prev].map((f) => new URL(f, self.registration.scope).pathname));
+        keep.add(new URL(META, self.registration.scope).pathname);
+        const rs = await c.keys();
+        await Promise.all(rs.filter((r) => !keep.has(new URL(r.url).pathname)).map((r) => c.delete(r)));
+        await c.put(META, new Response(JSON.stringify({ version: CACHE, files: LAZY, prev }), { headers: { 'content-type': 'application/json' } }));
+      })
+      .catch(() => {})
       .then(() => self.clients.claim()),
   );
 });
@@ -51,10 +78,12 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   if (req.mode === 'navigate') {
-    e.respondWith(caches.match('./index.html', { ignoreSearch: true }).then((r) => r || fetch(req)).then(isolate));
+    // 今の版の index.html（前の版のキャッシュも残っているので、今の版のキャッシュから）
+    e.respondWith(caches.open(CACHE).then((c) => c.match('./index.html', { ignoreSearch: true })).then((r) => r || fetch(req)).then(isolate));
     return;
   }
-  if (LAZY.some((f) => req.url.endsWith(f.slice(1)))) {
+  // AI 音声のファイル（今の版のものも前の版のものも、assets/ の名前で見分ける）
+  if (/\/assets\/(kokoro|ort-wasm|transformers)/.test(new URL(req.url).pathname)) {
     e.respondWith(
       caches.open(AI).then((c) =>
         c.match(req, { ignoreSearch: true }).then(

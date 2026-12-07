@@ -9,7 +9,7 @@
   import type { CompIndex } from '../course.ts';
   import type { Result } from '../session.ts';
   import { autoGrade, isOpenKind, wordDiff, hintFor, normalize } from '../grade.ts';
-  import { canSpeak, englishVoices, speak, onVoicesChanged, aiSupported, canWebSpeak } from '../../../core/tts.svelte.ts';
+  import { canSpeak, speak } from '../../../core/tts.svelte.ts';
   import { modeSettings, updateModeSettings } from '../../../core/store.svelte.ts';
   import { haptic } from '../../../core/haptics.ts';
   import { stagger } from '../../../core/transitions.ts';
@@ -67,7 +67,7 @@
   let text = $state('');
   let hints = $state(0);
   let plays = $state(0);
-  let voiceOk = $state(canSpeak());
+  const voiceOk = canSpeak();
   // 回答までの時間（画面を閉じていた間は数えない）
   let shownAt = performance.now();
   let hiddenMs = 0;
@@ -82,14 +82,9 @@
       }
     };
     document.addEventListener('visibilitychange', vis);
-    // AI 音声を使うならいつでも読める。端末の声だけなら英語の声があるか
-    const check = () => (voiceOk = canSpeak() && ((store.settings.ttsEngine === 'kokoro' && aiSupported()) || englishVoices().length > 0 || !canWebSpeak() || speechSynthesis.getVoices().length === 0));
-    check();
-    const off = onVoicesChanged(check);
     if (isAudio && phase === 'ask' && s.autoPlay && store.settings.audio && q.audioText && canSpeak()) setTimeout(play, 350);
     return () => {
       document.removeEventListener('visibilitychange', vis);
-      off();
     };
   });
 

@@ -5,10 +5,14 @@ export interface ClientOptions {
   dtype: 'q8';
   device: 'auto' | 'wasm';
   onProgress: (p: number) => void;
+  /** 読み込みをやめる（時間切れ・画面のスレッドに切り替えるとき）。Worker を止めてメモリを返す */
+  signal?: AbortSignal;
+  /** 読み込んだあとに Worker が止まった（iPhone で裏に回したときのメモリ不足など）。次は読み込みからやり直す */
+  onDead?: () => void;
 }
 
 /** Worker を起動してモデルを読み込む。読み込めたら生成のエンジンを返す */
-export function loadWorkerEngine({ dtype, device, onProgress }: ClientOptions): Promise<EngineLike> {
+export function loadWorkerEngine({ dtype, device, onProgress, signal, onDead }: ClientOptions): Promise<EngineLike> {
   return new Promise((resolve, reject) => {
     let w: Worker;
     try {
@@ -18,6 +22,16 @@ export function loadWorkerEngine({ dtype, device, onProgress }: ClientOptions): 
       return;
     }
     let seq = 0;
+    let dead = false;
+    const kill = () => {
+      dead = true;
+      try {
+        w.terminate();
+      } catch {
+        /* noop */
+      }
+    };
+    signal?.addEventListener('abort', () => !loaded && (kill(), reject(new Error('読み込みをやめました'))), { once: true });
     const pending = new Map<number, { ok: (c: Clip) => void; ng: (e: Error) => void; timer: number }>();
     let loaded = false;
     const failAll = (why: string) => {
@@ -30,7 +44,9 @@ export function loadWorkerEngine({ dtype, device, onProgress }: ClientOptions): 
     w.onerror = (e) => {
       const why = loaded ? `AI 音声の Worker が止まりました（${e.message || 'メモリ不足の可能性'}）` : `AI 音声の Worker を起動できませんでした（${e.message || 'ファイルを読み込めませんでした'}）`;
       failAll(why);
+      kill();
       if (!loaded) reject(new Error(why));
+      else onDead?.();
       e.preventDefault();
     };
     w.onmessage = (e: MessageEvent) => {
@@ -42,6 +58,7 @@ export function loadWorkerEngine({ dtype, device, onProgress }: ClientOptions): 
           device: m.device,
           generate(text, voice, speed, prio = 2, signal) {
             return new Promise<Clip>((ok, ng) => {
+              if (dead) return ng(new Error('AI 音声の Worker が止まっています'));
               if (signal?.aborted) return ng(new DOMException('取り消し', 'AbortError'));
               const id = ++seq;
               // 次の読み上げを押したら、まだ始まっていない生成は取り消す
@@ -72,7 +89,7 @@ export function loadWorkerEngine({ dtype, device, onProgress }: ClientOptions): 
           },
         });
       } else if (m.type === 'loadError') {
-        w.terminate();
+        kill();
         reject(new Error(m.message));
       } else if (m.type === 'audio' || m.type === 'genError') {
         const p = pending.get(m.id);

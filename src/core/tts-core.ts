@@ -1,7 +1,9 @@
 // 読み上げのしくみ（UI・ブラウザに依存しない部分。tests/tts.test.ts で偽のエンジンを使って試す）。
-//   ・AI 音声（kokoro）を使う設定なら、モデルを読み込んで生成して鳴らす。読み込み・生成に失敗したら端末の声（Web Speech）で読む。
+//   ・AI 音声（kokoro）だけで読む（端末の声は使わない）。モデルを読み込んで生成して鳴らす。
+//   ・読み込み・生成に失敗したら、エンジンを作り直してもう1回だけ試す。それでもだめなら知らせて（onError）onend を呼ぶ
+//     （失敗を覚えて止めたりはしない＝次に押したらまた読み込みからやり直す）。
 //   ・直近に生成した音声は覚えておき（LRU）、同じ英文・同じ声・同じ速さならすぐ鳴らす。
-//   ・新しく読む・止めると、前の読み上げの onend を1回だけ呼ぶ（Web Speech の cancel と同じふるまい）。
+//   ・新しく読む・止めると、前の読み上げの onend を1回だけ呼ぶ。
 
 export type TtsStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -18,15 +20,15 @@ export interface Playing {
   stop(): void;
 }
 export interface TtsDeps {
-  /** AI 音声を使うか（設定・対応環境） */
+  /** AI 音声が動く環境か */
   useAi(): boolean;
   loadEngine(onProgress: (p: number) => void): Promise<EngineLike>;
-  /** 鳴らす（終わったら onend。音を出せなかったら onfail） */
+  /** 鳴らす（終わったら onend。音を出せなかったら onfail。中で再生の許可のやり直しもする） */
   play(clip: Clip, onend: () => void, onfail: (why: string) => void): Playing;
   /** 鳴らす準備（ユーザーの操作の中で呼ぶ。iOS の音の制限を外す） */
   unlock(): void;
-  webSpeak(text: string, onend?: () => void, opts?: { rate?: number; langs?: readonly string[] }): void;
-  webStop(): void;
+  /** 読めなかった（画面に短く知らせる） */
+  onError?(msg: string): void;
   /** 状態が変わったとき（画面の表示用） */
   onState(s: { status: TtsStatus; progress: number; device: string; error: string; waiting: boolean }): void;
   log(msg: string, e: unknown): void;
@@ -73,7 +75,6 @@ export const clipKey = (text: string, voice: string, speed: number) => `${voice}
 
 export class TtsCore {
   private engine: Promise<EngineLike> | null = null;
-  private failed = false;
   private seq = 0;
   private current: Playing | null = null;
   private pendingEnd: (() => void) | null = null;
@@ -93,7 +94,7 @@ export class TtsCore {
     this.d.onState({ status: this.status, progress: this.progress, device: this.device, error: this.error, waiting: this.waiting });
   }
 
-  /** モデルを読み込む（読み込み中・済みならそれを返す）。失敗したらこの起動のあいだは AI 音声を使わない */
+  /** モデルを読み込む（読み込み中・済みならそれを返す）。失敗したら次に呼んだときにもう一度読み込む */
   ensure(): Promise<EngineLike> {
     if (this.engine) return this.engine;
     this.status = 'loading';
@@ -113,7 +114,6 @@ export class TtsCore {
         return e;
       })
       .catch((err) => {
-        this.failed = true;
         this.engine = null;
         this.status = 'error';
         this.error = String((err as Error)?.message ?? err).slice(0, 160);
@@ -122,16 +122,19 @@ export class TtsCore {
       });
     return this.engine;
   }
-  /** 失敗のあと、もう一度読み込めるようにする（設定の「もう一度」） */
+  /** エンジンを捨てて、次は読み込みからやり直す（設定の「もう一度」・生成の失敗・Worker が止まったとき） */
   reset() {
-    this.failed = false;
     this.engine = null;
     this.status = 'idle';
     this.error = '';
     this.emit();
   }
   get aiActive() {
-    return this.d.useAi() && !this.failed;
+    return this.d.useAi();
+  }
+  private fail(msg: string, err: unknown) {
+    this.d.log(`[tts] ${msg}`, err);
+    this.d.onError?.(msg);
   }
 
   private key(text: string, voice: string, speed: number) {
@@ -161,7 +164,6 @@ export class TtsCore {
     this.abort = null;
     this.current?.stop();
     this.current = null;
-    this.d.webStop();
     const f = this.pendingEnd;
     this.pendingEnd = null;
     if (this.waiting) {
@@ -174,7 +176,10 @@ export class TtsCore {
   speak(text: string, onend?: () => void, opts: SpeakOpts & { voiceSetting?: string } = {}) {
     if (!text) return;
     this.interrupt();
-    if (!this.aiActive) return this.d.webSpeak(text, onend, opts);
+    if (!this.aiActive) {
+      this.fail('この端末・ブラウザでは AI 音声を使えません', null);
+      return void onend?.();
+    }
     this.d.unlock();
     const token = this.seq;
     const voice = opts.voice ?? voiceFor(opts.voiceSetting ?? 'auto', opts.langs);
@@ -197,12 +202,11 @@ export class TtsCore {
           end();
         },
         (why) => {
-          // 音を出せなかった（iPhone で音の再生が止められたままなど）→ 端末の声で
-          this.d.log('[tts] 音を出せなかったので、端末の声で読みます', why);
+          // 音を出せなかった（iPhone で音の再生が止められたままなど）
           if (token !== this.seq) return;
           this.current = null;
-          this.pendingEnd = null;
-          this.d.webSpeak(text, () => end(), opts);
+          this.fail('音を出せませんでした（もう一度押してください）', why);
+          end();
         },
       );
     };
@@ -211,31 +215,42 @@ export class TtsCore {
       this.remember(k, hit);
       return start(hit);
     }
-    // 読み込み中も生成中も「待っている」（ボタンと画面の下に出す）
+    // 読み込み中も生成中も「待っている」（ボタンと画面の上に出す）
     this.waiting = true;
     this.emit();
+    const cancelled = () => Object.assign(new Error('取り消し'), { name: 'AbortError' });
+    const make = (): Promise<Clip> =>
+      this.ensure()
+        .then((e) => {
+          // 保存の確認・読み込みを待っている間に次の読み上げが押されていたら、作らない
+          if (token !== this.seq) throw cancelled();
+          const ac = new AbortController();
+          this.abort = ac;
+          return e.generate(text, voice, speed, 2, ac.signal);
+        })
+        .then((c) => {
+          if (!audible(c)) {
+            this.d.onBadAudio?.();
+            throw new Error('作った音声が無音でした');
+          }
+          this.save(k, c);
+          return c;
+        });
     this.stored(k)
       .then((saved) => {
         if (saved) {
           this.remember(k, saved);
           return saved;
         }
-        return this.ensure()
-          .then((e) => {
-            // 保存の確認・読み込みを待っている間に次の読み上げが押されていたら、作らない
-            if (token !== this.seq) throw Object.assign(new Error('取り消し'), { name: 'AbortError' });
-            const ac = new AbortController();
-            this.abort = ac;
-            return e.generate(text, voice, speed, 2, ac.signal);
-          })
-          .then((c) => {
-            if (!audible(c)) {
-              this.d.onBadAudio?.();
-              throw new Error('作った音声が無音でした');
-            }
-            this.save(k, c);
-            return c;
-          });
+        // 失敗したら、エンジンを作り直して（Worker が止まった・無音だったなど）もう1回だけ試す
+        return make().catch((err) => {
+          if (token !== this.seq || (err as Error)?.name === 'AbortError') throw err;
+          this.d.log('[tts] AI 音声で読めなかったので、作り直してもう一度試します', err);
+          this.reset();
+          this.waiting = true;
+          this.emit();
+          return make();
+        });
       })
       .then((c) => {
         if (token !== this.seq) return;
@@ -248,12 +263,10 @@ export class TtsCore {
       .catch((err) => {
         // 次の読み上げで取り消した・もう別の読み上げに変わったときは何もしない
         if (token !== this.seq || (err as Error)?.name === 'AbortError') return;
-        this.d.log('[tts] AI 音声で読めなかったので、端末の声で読みます', err);
         this.waiting = false;
         this.emit();
-        // 端末の声で続ける（onend はそちらで呼ばれる）
-        this.pendingEnd = null;
-        this.d.webSpeak(text, () => end(), opts);
+        this.fail(`AI 音声を準備できませんでした（${String((err as Error)?.message ?? err).slice(0, 80)}）`, err);
+        end();
       });
   }
 

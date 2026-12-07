@@ -1,5 +1,5 @@
 <script lang="ts">
-  // 設定 → 読み上げの声（AI 音声 kokoro / 端末の声、声の種類、計算のしかた、先にダウンロード、試しに聞く）
+  // 設定 → 読み上げの声（AI 音声 kokoro だけ。声の種類、計算のしかた、先にダウンロード、試しに聞く、全部を先に作る、診断）
   import Segmented from './Segmented.svelte';
   import { store, updateSettings } from '../core/store.svelte.ts';
   import { tts, AI_VOICES, aiSupported, preloadVoice, modelFiles, speak, stopSpeaking, ttsBusy, ttsWorking, runDiagnosis, pregen, pregenerateAll, stopPregenerate, storeStats, clearStore, type DiagStep } from '../core/tts.svelte.ts';
@@ -62,7 +62,7 @@
       : tts.status === 'ready'
         ? `準備できています（${tts.device === 'webgpu' ? 'WebGPU' : 'WASM'}）`
         : tts.status === 'error'
-          ? `使えませんでした（端末の声で読みます）${tts.error ? '：' + tts.error : ''}`
+          ? `読み込めませんでした（もう一度押すと読み直します）${tts.error ? '：' + tts.error : ''}`
           : cached
             ? `この端末に保存済み（${savedMb.toFixed(0)}MB）`
             : 'まだダウンロードしていません（初めて読むときに約90MB）',
@@ -74,26 +74,10 @@
 </script>
 
 <div class="ui-group">
-  <div class="ui-item col">
-    <div class="ui-line"><span>声の種類</span></div>
-    <Segmented
-      options={[{ value: 'kokoro', label: 'AI 音声' }, { value: 'system', label: '端末の声' }]}
-      value={s.ttsEngine}
-      onchange={(v) => {
-        stopSpeaking();
-        updateSettings({ ttsEngine: v });
-      }}
-    />
-    <p class="ui-hint">
-      {s.ttsEngine === 'kokoro'
-        ? 'ブラウザの中の AI（Kokoro）で自然な英語を作ります。初回だけモデル（約90MB）をダウンロードし、以後はオフラインでも使えます。使えないときは端末の声で読みます'
-        : '端末に入っている声（Web Speech）で読みます。ダウンロードはいりません'}
-    </p>
-  </div>
-  {#if s.ttsEngine === 'kokoro'}
-    {#if !aiSupported()}
-      <div class="ui-item"><span class="ui-hint">この端末・ブラウザでは AI 音声を使えないため、端末の声で読みます</span></div>
-    {:else}
+  {#if !aiSupported()}
+    <div class="ui-item"><span class="ui-hint">この端末・ブラウザでは AI 音声を使えません（WebAssembly か Web Audio がありません）</span></div>
+  {:else}
+      <p class="ui-item ui-hint">ブラウザの中の AI（Kokoro）で自然なアメリカ英語を作ります。初回だけモデル（約90MB）をダウンロードし、以後はオフラインでも使えます</p>
       <div class="ui-item col">
         <div class="ui-line"><span>声</span></div>
         <div class="chips" role="radiogroup" aria-label="AI 音声の声">
@@ -155,7 +139,6 @@
           </ol>
         {/if}
       </div>
-    {/if}
   {/if}
 </div>
 

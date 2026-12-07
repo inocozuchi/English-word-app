@@ -32,8 +32,6 @@ export interface Settings {
   choiceKeys: 'asdf' | 'jkl' | 'qwer' | 'num';
   /** スペースキーでも次へ進む */
   spaceNext: boolean;
-  /** 読み上げの声: kokoro = AI 音声（ブラウザ内で生成）/ system = 端末の声（Web Speech） */
-  ttsEngine: 'kokoro' | 'system';
   /** AI 音声の声（auto = モードに合わせる） */
   ttsVoice: string;
   /** AI 音声の計算: auto = WebGPU が使えれば WebGPU / wasm = いつも wasm */
@@ -59,7 +57,6 @@ export const DEFAULT_SETTINGS: Settings = {
   selfGrade: false,
   choiceKeys: 'asdf',
   spaceNext: true,
-  ttsEngine: 'kokoro',
   ttsVoice: 'af_heart',
   ttsDevice: 'wasm',
   modes: {},
@@ -157,7 +154,6 @@ export function normalizeSettings(raw: any): Settings {
     selfGrade: false,
     choiceKeys: ['asdf', 'jkl', 'qwer', 'num'].includes(s.choiceKeys) ? s.choiceKeys : d.choiceKeys,
     spaceNext: typeof s.spaceNext === 'boolean' ? s.spaceNext : d.spaceNext,
-    ttsEngine: s.ttsEngine === 'system' ? 'system' : 'kokoro',
     // アメリカ英語の女性の声だけ（前の版の自動・イギリス英語・男性の声は Heart に）
     ttsVoice: ['af_heart', 'af_bella', 'af_nicole', 'af_sarah'].includes(s.ttsVoice) ? s.ttsVoice : d.ttsVoice,
     // 既定は WASM（安定）。WebGPU は試すときだけ（前の版の 'auto' は WASM に）

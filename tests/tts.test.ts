@@ -4,7 +4,7 @@ import { TtsCore, voiceFor, CACHE_SIZE, type TtsDeps, type Clip } from '../src/c
 const flush = () => new Promise((r) => setTimeout(r, 0));
 function setup(over: Partial<TtsDeps> = {}) {
   const played: { clip: Clip; end: () => void; fail: (why: string) => void; stopped: boolean }[] = [];
-  const web: string[] = [];
+  const errors: string[] = [];
   const gen = vi.fn(async (text: string, voice: string, speed: number) => ({ audio: new Float32Array([text.length, speed]), rate: 24000, voice }) as Clip);
   let loads = 0;
   const states: string[] = [];
@@ -21,20 +21,16 @@ function setup(over: Partial<TtsDeps> = {}) {
       return { stop: () => (p.stopped = true) };
     },
     unlock: () => {},
-    webSpeak: (t, onend) => {
-      web.push(t);
-      onend?.();
-    },
-    webStop: () => {},
+    onError: (m) => errors.push(m),
     onState: (s) => states.push(s.status),
     log: () => {},
     ...over,
   };
   const core = new TtsCore(d);
-  return { core, played, web, gen, states, loads: () => loads };
+  return { core, played, errors, gen, states, loads: () => loads };
 }
 
-describe('読み上げ（AI 音声と予備の端末の声）', () => {
+describe('読み上げ（AI 音声だけ）', () => {
   it('声: アメリカ英語の女性の声だけ', () => {
     // アメリカ英語の女性の声だけ（前の版の自動・イギリス英語・男性の声は Heart）
     expect(voiceFor('auto', ['en-NZ', 'en-GB', 'en'])).toBe('af_heart');
@@ -96,38 +92,71 @@ describe('読み上げ（AI 音声と予備の端末の声）', () => {
     await flush();
     expect(played).toHaveLength(0);
   });
-  it('モデルを読み込めなければ端末の声で読み、その後も端末の声（もう一度読み込むこともできる）', async () => {
-    const { core, web, played, states } = setup({ loadEngine: async () => Promise.reject(new Error('offline')) });
+  it('モデルを読み込めなければ、もう1回だけ読み込み直し、だめなら知らせて onend。次に押したらまた読み込む', async () => {
+    let n = 0;
+    const { core, played, errors, states } = setup({
+      loadEngine: async () => {
+        n++;
+        throw new Error('Importing a module script failed.');
+      },
+    });
     const end = vi.fn();
     core.speak('fallback', end);
-    await flush();
-    await flush();
-    expect(web).toEqual(['fallback']);
-    expect(end).toHaveBeenCalledTimes(1);
-    expect(states.at(-1)).toBe('error');
-    core.speak('again');
-    expect(web).toEqual(['fallback', 'again']);
+    for (let i = 0; i < 6; i++) await flush();
+    expect(n).toBe(2);
     expect(played).toHaveLength(0);
-    core.reset();
-    expect(core.aiActive).toBe(true);
+    expect(end).toHaveBeenCalledTimes(1);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatch(/AI 音声を準備できませんでした/);
+    expect(states.at(-1)).toBe('error');
+    expect(core.waiting).toBe(false);
+    // 失敗を覚えて止めない（次に押したら読み込みから）
+    core.speak('again');
+    for (let i = 0; i < 6; i++) await flush();
+    expect(n).toBe(4);
   });
-  it('生成に失敗したときもその英文は端末の声で読む', async () => {
-    const { core, web } = setup();
-    const bad = setup({
-      loadEngine: async () => ({ device: 'wasm', generate: async () => Promise.reject(new Error('boom')) }),
+  it('1回目の読み込みに失敗しても、2回目で読めれば鳴らす', async () => {
+    let n = 0;
+    const gen = async () => ({ audio: new Float32Array([0.5, 0.5]), rate: 24000 });
+    const { core, played, errors } = setup({
+      loadEngine: async () => {
+        if (++n === 1) throw new Error('flaky');
+        return { device: 'wasm', generate: gen };
+      },
     });
-    bad.core.speak('x');
-    await flush();
-    await flush();
-    expect(bad.web).toEqual(['x']);
-    expect(web).toEqual([]);
-    void core;
+    core.speak('retry');
+    for (let i = 0; i < 6; i++) await flush();
+    expect(n).toBe(2);
+    expect(played).toHaveLength(1);
+    expect(errors).toEqual([]);
   });
-  it('端末の声を選んでいるときはモデルを読み込まない', async () => {
-    const { core, web, loads } = setup({ useAi: () => false });
-    core.speak('system');
+  it('生成に失敗したら（Worker が止まったなど）エンジンを作り直してもう一度作る', async () => {
+    let loads = 0;
+    let gens = 0;
+    const { core, played } = setup({
+      loadEngine: async () => {
+        loads++;
+        return {
+          device: 'wasm',
+          generate: async () => {
+            if (++gens === 1) throw new Error('AI 音声の Worker が止まっています');
+            return { audio: new Float32Array([0.5, 0.5]), rate: 24000 };
+          },
+        };
+      },
+    });
+    core.speak('x');
+    for (let i = 0; i < 6; i++) await flush();
+    expect(loads).toBe(2);
+    expect(played).toHaveLength(1);
+  });
+  it('AI 音声が動かない環境では読み込まず、知らせて onend', async () => {
+    const { core, errors, loads } = setup({ useAi: () => false });
+    const end = vi.fn();
+    core.speak('system', end);
     await flush();
-    expect(web).toEqual(['system']);
+    expect(errors).toHaveLength(1);
+    expect(end).toHaveBeenCalledTimes(1);
     expect(loads()).toBe(0);
   });
   it('先に作る（読み込み済みのときだけ。ダウンロードは始めない）', async () => {
@@ -140,30 +169,29 @@ describe('読み上げ（AI 音声と予備の端末の声）', () => {
     expect(gen).toHaveBeenCalledTimes(1);
     expect(core.cached('next one', 'af_heart', 0.95)).toBe(true);
   });
-  it('作った音声が無音なら端末の声で読み、知らせる（WebGPU なら WASM に切り替えるため）', async () => {
+  it('作った音声が無音なら知らせ（WebGPU なら WASM に切り替えるため）、作り直してもう一度。無音は覚えない', async () => {
     const bad = vi.fn();
-    const { core, web, played } = setup({
+    const { core, errors, played } = setup({
       loadEngine: async () => ({ device: 'webgpu', generate: async () => ({ audio: new Float32Array(2400), rate: 24000 }) }),
       onBadAudio: bad,
     });
     const end = vi.fn();
     core.speak('silent', end);
-    await flush();
-    await flush();
+    for (let i = 0; i < 6; i++) await flush();
     expect(played).toHaveLength(0);
-    expect(web).toEqual(['silent']);
-    expect(bad).toHaveBeenCalledTimes(1);
+    expect(bad).toHaveBeenCalledTimes(2);
+    expect(errors).toHaveLength(1);
     expect(end).toHaveBeenCalledTimes(1);
     expect(core.cached('silent', 'af_heart', 0.95)).toBe(false);
   });
-  it('音を出せなかったら（iPhone で再生が止められたままなど）端末の声で読む', async () => {
-    const { core, web, played } = setup();
+  it('音を出せなかったら（iPhone で再生が止められたままなど）知らせて onend', async () => {
+    const { core, errors, played } = setup();
     const end = vi.fn();
     core.speak('blocked', end);
     await flush();
     await flush();
     played[0].fail('AudioContext が suspended のまま');
-    expect(web).toEqual(['blocked']);
+    expect(errors[0]).toMatch(/音を出せませんでした/);
     expect(end).toHaveBeenCalledTimes(1);
   });
   it('生成中も「待っている」になる（ボタンに作成中を出す）', async () => {
@@ -194,8 +222,7 @@ describe('読み上げ: すばやく押し直したとき', () => {
       }),
       play: (_c, end) => (setTimeout(end, 0), { stop() {} }),
       unlock() {},
-      webSpeak: () => logs.push('web'),
-      webStop() {},
+      onError: () => logs.push('error'),
       onState() {},
       log: (m) => logs.push(m),
     });
@@ -209,6 +236,6 @@ describe('読み上げ: すばやく押し直したとき', () => {
     expect(signals[1].aborted).toBe(false);
     (release as unknown as () => void)();
     await new Promise((r) => setTimeout(r, 0));
-    expect(logs).toEqual([]); // 取り消しはエラーにも端末の声にもしない
+    expect(logs).toEqual([]); // 取り消しはエラーにしない
   });
 });

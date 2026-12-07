@@ -1,14 +1,13 @@
 // 英文の読み上げ（アプリの入り口。どの画面もここを使う）。
-//   既定は AI 音声（kokoro-js・ブラウザの中で生成。core/kokoro.ts は使うときだけ読み込む）。
-//   設定で「端末の声」にしたとき・対応していないとき・読み込みや生成に失敗したときは Web Speech API（core/speech-web.ts）。
+//   AI 音声（kokoro-js・ブラウザの中で生成）だけで読む（端末の声＝Web Speech は聞き取りにくいので使わない）。
+//   モデルの読み込み・生成は Web Worker の中（core/kokoro-client.ts）。Worker で読めない端末だけ画面のスレッド（core/kokoro.ts）。
 //   初めて使うときはモデル（約90MB）をダウンロードするので、その間は読み上げボタンに「準備中」と進み具合を出す。
+//   読めなかったときは画面の上に短く知らせ、次に押したときに読み込みからやり直す。
 import { store } from './store.svelte.ts';
 import { TtsCore, voiceFor, audible as audibleClip, type Clip, type SpeakOpts, type TtsStatus, type EngineLike } from './tts-core.ts';
-import { canWebSpeak, webSpeak, webStop } from './speech-web.ts';
 import { getClip, putClip, hasClip } from './tts-store.ts';
 import { requestReload, isModuleLoadError } from './update.svelte.ts';
 
-export { englishVoices, pickVoice, onVoicesChanged, canWebSpeak } from './speech-web.ts';
 export { voiceFor };
 
 /** AI 音声の声（設定で選べるもの。アメリカ英語の女性の声だけ・聞き取りやすい順） */
@@ -26,8 +25,16 @@ class TtsState {
   error = $state('');
   /** 読み込みを待っている読み上げがある */
   waiting = $state(false);
+  /** 読めなかったときの知らせ（数秒で消える） */
+  notice = $state('');
 }
 export const tts = new TtsState();
+let noticeTimer = 0;
+function notify(msg: string) {
+  tts.notice = msg;
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => (tts.notice = ''), 5000);
+}
 
 /** AI 音声が動く環境か（WebAssembly と Web Audio） */
 export const aiSupported = () => typeof window !== 'undefined' && typeof WebAssembly === 'object' && typeof AudioContext === 'function';
@@ -35,8 +42,9 @@ export const aiSupported = () => typeof window !== 'undefined' && typeof WebAsse
 // ---- 音を鳴らす（Web Audio） ----
 let ctx: AudioContext | null = null;
 function audioCtx(): AudioContext {
-  if (!ctx) {
-    // iOS: 消音スイッチがオンでも鳴らす（Web Speech と同じ聞こえ方に。対応している iOS 17 以降）
+  // 閉じられていたら作り直す（iOS で長く裏に回したあとなど）
+  if (!ctx || ctx.state === 'closed') {
+    // iOS: 消音スイッチがオンでも鳴らす（対応している iOS 17 以降）
     try {
       const s = (navigator as any).audioSession;
       if (s) s.type = 'playback';
@@ -50,13 +58,11 @@ function audioCtx(): AudioContext {
 const buffers = new WeakMap<Float32Array, AudioBuffer>();
 /** WebGPU で無音になったら、この起動のあいだは WASM で作る */
 let gpuBad = false;
-/** iPhone: 押した瞬間に音の再生を許可しておく（生成に数秒かかっても鳴らせるように）。
- *  Web Audio は無音を1つ鳴らし、端末の声（予備）も空の読み上げで許可しておく */
-let webPrimed = false;
+/** iPhone: 押した瞬間に音の再生を許可しておく（生成に数秒かかっても鳴らせるように）。無音を1つ鳴らす */
 function unlockAudio() {
   try {
     const ac = audioCtx();
-    if (ac.state !== 'running') void ac.resume();
+    if (ac.state !== 'running') void ac.resume().catch(() => {});
     const b = ac.createBuffer(1, 1, 22050);
     const s = ac.createBufferSource();
     s.buffer = b;
@@ -65,58 +71,65 @@ function unlockAudio() {
   } catch {
     /* noop */
   }
-  if (!webPrimed && canWebSpeak()) {
-    webPrimed = true;
-    try {
-      const u = new SpeechSynthesisUtterance(' ');
-      u.volume = 0;
-      speechSynthesis.speak(u);
-    } catch {
-      /* noop */
-    }
-  }
 }
+// 電話・ほかのアプリの音・裏に回したあとで止められた再生を、戻ったときに動かし直す
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
+  });
+
 function play(c: Clip, onend: () => void, onfail: (why: string) => void) {
-  const ac = audioCtx();
-  let buf = buffers.get(c.audio);
-  if (!buf) {
-    buf = ac.createBuffer(1, c.audio.length, c.rate);
-    buf.copyToChannel(c.audio as Float32Array<ArrayBuffer>, 0);
-    buffers.set(c.audio, buf);
-  }
-  const src = ac.createBufferSource();
-  src.buffer = buf;
-  src.connect(ac.destination);
-  let done = false;
-  const fin = () => {
-    if (done) return;
-    done = true;
-    onend();
-  };
-  src.onended = fin;
-  if (ac.state !== 'running') void ac.resume();
-  src.start();
-  // 少し待っても音の再生が始まっていなければ（iOS で止められたまま）、あきらめて端末の声で
-  const check = window.setTimeout(() => {
-    if (!done && ac.state !== 'running') {
-      src.onended = null;
+  let stopped = false;
+  let src: AudioBufferSourceNode | null = null;
+  let check = 0;
+  const begin = (attempt: number) => {
+    const ac = audioCtx();
+    let buf = buffers.get(c.audio);
+    if (!buf || buf.sampleRate !== c.rate) {
+      buf = ac.createBuffer(1, c.audio.length, c.rate);
+      buf.copyToChannel(c.audio as Float32Array<ArrayBuffer>, 0);
+      buffers.set(c.audio, buf);
+    }
+    const s = ac.createBufferSource();
+    src = s;
+    s.buffer = buf;
+    s.connect(ac.destination);
+    s.onended = () => {
+      if (!stopped && src === s) onend();
+    };
+    if (ac.state !== 'running') void ac.resume().catch(() => {});
+    s.start();
+    // 音の再生が始まっていなければ（iOS で止められたまま）、もう一度許可を求めて最初から鳴らし直す（2回まで）
+    check = window.setTimeout(() => {
+      if (stopped || src !== s || ac.state === 'running') return;
+      s.onended = null;
       try {
-        src.stop();
+        s.stop();
       } catch {
         /* noop */
       }
-      done = true;
-      onfail(`AudioContext が ${ac.state} のまま`);
-    }
-  }, 700);
+      if (attempt < 2) {
+        // 閉じる・作り直す（iOS の「interrupted」は作り直すと直ることがある）
+        if (attempt === 1) {
+          void ac.close().catch(() => {});
+          ctx = null;
+        }
+        begin(attempt + 1);
+      } else onfail(`AudioContext が ${ac.state} のまま`);
+    }, 800);
+  };
+  begin(0);
   return {
     stop() {
+      stopped = true;
       clearTimeout(check);
-      src.onended = null;
-      try {
-        src.stop();
-      } catch {
-        /* 始まる前 */
+      if (src) {
+        src.onended = null;
+        try {
+          src.stop();
+        } catch {
+          /* 始まる前 */
+        }
       }
     },
   };
@@ -124,19 +137,23 @@ function play(c: Clip, onend: () => void, onfail: (why: string) => void) {
 
 /** どの方法で読み込んだか（診断に出す）と、Worker で読めなかった理由 */
 export const engineInfo = $state({ mode: '' as '' | 'worker' | 'main', workerError: '' });
-/** 時間切れつきで読み込む（進み具合が 90 秒変わらなければ失敗） */
-function withWatchdog<T>(start: (progress: (p: number) => void) => Promise<T>, onProgress: (p: number) => void): Promise<T> {
+/** 時間切れつきで読み込む（進み具合が 90 秒変わらなければ失敗。やめたら signal で知らせて Worker を止める） */
+function withWatchdog<T>(start: (progress: (p: number) => void, signal: AbortSignal) => Promise<T>, onProgress: (p: number) => void): Promise<T> {
+  const ac = new AbortController();
   return new Promise<T>((resolve, reject) => {
     let timer = 0;
     const arm = () => {
       clearTimeout(timer);
-      timer = window.setTimeout(() => reject(new Error('音声モデルの準備が止まりました（時間切れ）')), 90_000);
+      timer = window.setTimeout(() => {
+        ac.abort();
+        reject(new Error('音声モデルの準備が止まりました（時間切れ）'));
+      }, 90_000);
     };
     arm();
     start((p) => {
       arm();
       onProgress(p);
-    }).then(
+    }, ac.signal).then(
       (v) => {
         clearTimeout(timer);
         resolve(v);
@@ -148,34 +165,51 @@ function withWatchdog<T>(start: (progress: (p: number) => void) => Promise<T>, o
     );
   });
 }
+/** あとから読む部分を読み込む（読めなかったら、何が読めなかったかの分かるエラーにする） */
+async function lazy<T>(load: () => Promise<T | undefined>, what: string): Promise<T> {
+  let m: T | undefined;
+  try {
+    m = await load();
+  } catch (e) {
+    throw new Error(`${what}を読み込めませんでした（${String((e as Error)?.message ?? e).slice(0, 120)}）`);
+  }
+  if (!m) throw new Error(`${what}を読み込めませんでした（Importing a module script failed）`);
+  return m;
+}
 /** Worker → 画面のスレッド の順に読み込む */
 async function loadAnyEngine(onProgress: (p: number) => void): Promise<EngineLike> {
   const device = store.settings.ttsDevice === 'webgpu' && !gpuBad ? 'auto' : 'wasm';
+  let workerErr: unknown = null;
   if (!mainOnly) {
     try {
-      const e = await withWatchdog((pr) => import('./kokoro-client.ts').then(({ loadWorkerEngine }) => loadWorkerEngine({ dtype: 'q8', device, onProgress: pr })), onProgress);
+      const { loadWorkerEngine } = await lazy(() => import('./kokoro-client.ts'), 'AI 音声の部品');
+      const e = await withWatchdog((pr, signal) => loadWorkerEngine({ dtype: 'q8', device, onProgress: pr, signal, onDead: () => core.reset() }), onProgress);
       engineInfo.mode = 'worker';
       engineInfo.workerError = '';
       return e;
     } catch (err) {
+      workerErr = err;
       console.error('[tts] Worker で読み込めなかったので、画面のスレッドで読み込みます', err);
       engineInfo.workerError = String((err as Error)?.message ?? err).slice(0, 200);
-      // この端末では Worker が使えない（次からは最初から画面のスレッドで）
-      mainOnly = true;
-      try {
-        localStorage.setItem(MAIN_ONLY_KEY, BUILD);
-      } catch {
-        /* noop */
-      }
     }
   }
   let e;
   try {
-    e = await withWatchdog((pr) => import('./kokoro.ts').then(({ loadEngine }) => loadEngine({ dtype: 'q8', device, onProgress: pr })), onProgress);
+    const { loadEngine } = await lazy(() => import('./kokoro.ts'), 'AI 音声の部品');
+    e = await withWatchdog((pr) => loadEngine({ dtype: 'q8', device, onProgress: pr }), onProgress);
   } catch (err) {
-    // 画面のスレッドでも読めない「ファイルが読めない」失敗は、古い版の画面が動いているため → 新しい版に読み直す
-    if (isModuleLoadError(err) && isModuleLoadError(engineInfo.workerError)) requestReload();
+    // どちらも「ファイルが読めない」: 古い版の画面が動いていて、その版のファイルがもう無い → 新しい版に読み直す
+    if (isModuleLoadError(err) && (mainOnly || isModuleLoadError(workerErr))) requestReload();
     throw err;
+  }
+  // Worker では読めず、画面のスレッドでは読めた: この端末では Worker が使えない（このビルドのあいだは最初から画面のスレッドで）
+  if (workerErr) {
+    mainOnly = true;
+    try {
+      localStorage.setItem(MAIN_ONLY_KEY, BUILD);
+    } catch {
+      /* noop */
+    }
   }
   engineInfo.mode = 'main';
   return { device: e.device, generate: (text, voice, speed) => e.generate(text, voice, speed) };
@@ -193,7 +227,7 @@ let mainOnly = (() => {
 export const onMainThread = () => engineInfo.mode === 'main';
 
 const core = new TtsCore({
-  useAi: () => store.settings.ttsEngine === 'kokoro' && aiSupported(),
+  useAi: aiSupported,
   // モデルの読み込み・生成は Web Worker の中（画面は固まらない）。Worker で読めなければ画面のスレッドで読む（iPhone の Safari では
   // Worker の中の import() が失敗することがある）。進み具合が 90 秒変わらなければ失敗にする
   loadEngine: (onProgress) => loadAnyEngine(onProgress),
@@ -206,8 +240,7 @@ const core = new TtsCore({
       queueMicrotask(() => core.reset());
     }
   },
-  webSpeak,
-  webStop,
+  onError: notify,
   onState: (s) => {
     tts.status = s.status;
     tts.progress = s.progress;
@@ -218,12 +251,12 @@ const core = new TtsCore({
   log: (m, e) => console.error(m, e),
 });
 
-/** 読み上げが使えるか（AI 音声か端末の声のどちらか） */
-export const canSpeak = () => aiSupported() || canWebSpeak();
+/** 読み上げが使えるか（AI 音声が動く環境か） */
+export const canSpeak = aiSupported;
 /** AI 音声の準備中（読み上げボタンは押せない状態にして「準備中」を出す） */
-export const ttsBusy = () => tts.status === 'loading' && store.settings.ttsEngine === 'kokoro';
+export const ttsBusy = () => tts.status === 'loading';
 /** 読み上げを待っている（読み込み中か、音声を作っている） */
-export const ttsWorking = () => tts.waiting && store.settings.ttsEngine === 'kokoro';
+export const ttsWorking = () => tts.waiting;
 
 /** 読み上げる（前の読み上げは止める）。終わったら onend */
 export function speak(text: string, onend?: () => void, opts: SpeakOpts = {}) {
@@ -259,7 +292,7 @@ export async function modelCached(): Promise<boolean> {
 export function initTts() {
   if (!aiSupported()) return;
   setTimeout(async () => {
-    if (store.settings.ttsEngine === 'kokoro' && store.settings.audio && tts.status === 'idle' && (await modelCached())) void core.ensure().catch(() => {});
+    if (store.settings.audio && tts.status === 'idle' && (await modelCached())) void core.ensure().catch(() => {});
   }, 2500);
 }
 
@@ -307,9 +340,7 @@ export async function runDiagnosis(step: (s: DiagStep) => void): Promise<void> {
   } catch (e) {
     step({ id: 'audio', label: '音を出す', state: 'ng', detail: String(e) });
   }
-  // 2. 端末の声（予備）
-  step({ id: 'web', label: '端末の声（予備）', state: canWebSpeak() ? 'ok' : 'ng', detail: canWebSpeak() ? '使えます' : 'この端末では使えません' });
-  // 3. AI 音声が動く環境か
+  // 2. AI 音声が動く環境か
   const gpu = await (async () => {
     try {
       return !!(await (navigator as any).gpu?.requestAdapter());
@@ -323,15 +354,15 @@ export async function runDiagnosis(step: (s: DiagStep) => void): Promise<void> {
     state: aiSupported() ? 'ok' : 'ng',
     detail: aiSupported()
       ? `WASM ${self.crossOriginIsolated ? '（複数スレッド）' : '（1スレッド）'}・WebGPU ${gpu ? 'あり' : 'なし'}・計算のしかた ${store.settings.ttsDevice === 'webgpu' ? 'WebGPU を試す' : 'WASM'}`
-      : 'この端末・ブラウザでは使えません（端末の声で読みます）',
+      : 'この端末・ブラウザでは使えません（WebAssembly か Web Audio がありません）',
   });
   if (!aiSupported()) return;
-  // 4. モデルの保存
+  // 3. モデルの保存
   const files = await modelFiles();
   const total = files.reduce((n, f) => n + f.size, 0);
   const hasModel = files.some((f) => /\.onnx$/.test(f.name));
   step({ id: 'cache', label: 'モデルの保存', state: hasModel ? 'ok' : 'info', detail: hasModel ? `保存済み ${mb(total)}（${files.length}ファイル）` : 'まだ保存されていません。次の手順でダウンロードします（約90MB）' });
-  // 5. 読み込み
+  // 4. 読み込み
   if (tts.status === 'error') core.reset();
   step({ id: 'load', label: 'モデルの読み込み', state: 'run', detail: '読み込み中…' });
   const t0 = performance.now();
@@ -348,7 +379,7 @@ export async function runDiagnosis(step: (s: DiagStep) => void): Promise<void> {
     step({ id: 'load', label: 'モデルの読み込み', state: 'ng', detail: `${String((e as Error)?.message ?? e).slice(0, 200)}${engineInfo.workerError ? `\nWorker の失敗: ${engineInfo.workerError}` : ''}` });
     return;
   }
-  // 6. 生成
+  // 5. 生成
   step({ id: 'gen', label: '音声を作る', state: 'run', detail: '作成中…' });
   const t1 = performance.now();
   let clip: Clip;
@@ -363,7 +394,7 @@ export async function runDiagnosis(step: (s: DiagStep) => void): Promise<void> {
   const okAudio = audibleClip(clip);
   step({ id: 'gen', label: '音声を作る', state: okAudio ? 'ok' : 'ng', detail: `${((performance.now() - t1) / 1000).toFixed(1)}秒で ${(clip.audio.length / clip.rate).toFixed(1)}秒分・音の大きさ ${peak.toFixed(3)}${okAudio ? '' : '（無音です。「計算のしかた」を WASM にしてください）'}` });
   if (!okAudio) return;
-  // 7. 再生
+  // 6. 再生
   step({ id: 'play', label: '鳴らす', state: 'run', detail: '再生中…' });
   await new Promise<void>((resolve) => {
     const limit = setTimeout(() => {
@@ -419,9 +450,9 @@ export async function pregenerateAll(load: () => Promise<{ text: string; rate?: 
       if (r === 'made') pregen.made++;
       if (r === 'fail') {
         pregen.failed++;
-        // AI 音声が使えなくなった（読み込みの失敗など）なら止める
-        if (!core.aiActive) {
-          pregen.message = 'AI 音声を使えないため止めました';
+        // モデルを読み込めなかったなら止める（次に「作り始める」でやり直せる）
+        if (tts.status === 'error') {
+          pregen.message = `AI 音声を準備できなかったため止めました${tts.error ? '（' + tts.error + '）' : ''}`;
           break;
         }
       }
