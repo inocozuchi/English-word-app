@@ -83,7 +83,7 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   // AI 音声のファイル（今の版のものも前の版のものも、assets/ の名前で見分ける）
-  if (/\/assets\/(kokoro|ort-wasm|transformers)/.test(new URL(req.url).pathname)) {
+  if (/^(kokoro|ort-wasm|transformers)/.test(new URL(req.url).pathname.split('/assets/')[1] || '')) {
     e.respondWith(
       caches.open(AI).then((c) =>
         c.match(req, { ignoreSearch: true }).then(
@@ -118,7 +118,14 @@ export function serviceWorker(): Plugin {
       const version = hash.digest('hex').slice(0, 12);
       const lazy = files.filter((f) => LAZY.test(f)).map((f) => './' + f);
       const assets = ['./', ...files.filter((f) => !LAZY.test(f)).map((f) => './' + f)];
-      writeFileSync(join(out, 'sw.js'), SW(version, assets, lazy));
+      const code = SW(version, assets, lazy);
+      // 書き間違い（テンプレート文字列の中の \ など）で壊れた sw.js を出さない（壊れていると Service Worker が入らない）
+      try {
+        new Function(code);
+      } catch (e) {
+        throw new Error(`sw.js の文法エラー: ${(e as Error).message}`);
+      }
+      writeFileSync(join(out, 'sw.js'), code);
       config.logger.info(`sw.js: ${assets.length - 1} files precached, ${lazy.length} cached on first use (version ${version})`);
     },
   };

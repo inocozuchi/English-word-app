@@ -8,8 +8,8 @@ iPhone 向けの英語クイズ PWA。個人利用。大学生が通学中に「
 - `npm run dev` — データ変換（語源・音声変化・会話チャンク）→ 開発サーバー
 - `npm run build` — データ変換 → `dist/` に静的ファイル出力（Service Worker も生成）
 - `npm run preview` — ビルド結果の確認
-- `npm test` — 単体テスト（Vitest。出題ロジック・間隔反復・保存形式の移行・音声変化の①〜⑨・マーキング・会話チャンクの①〜④と段階解放・語の成り立ち（接頭辞・語根・接尾辞）・イメージリンクの採点・出題方法・全10,695問のスモークテスト・自由英単語・読み上げ（AI 音声の読み込み・覚えておく・端末の声へ）・音声／文字入力の出し分け・反射版のタイマー・再出題・反射の判定・総合英語の教材検証・採点の正規化・キュー・日程・保存と再開・診断の集計・カナ解析・日付・例文の強調）
-- `npm run e2e` — 実際にアプリを操作する総合テスト（要 `npm run build`。クイズの流れ・時間切れ・スワイプで次へ・復習リスト・検索・スワイプバック・設定・バックアップ・モード切替・音声変化・会話チャンク・イメージリンク・反射版・総合英語（学習・再開・二重記録なし・答えの非表示・音声なし・辞典・診断・レポート）・自由英単語・AI 音声が使えないときの端末の声・音声と文字入力の設定・横画面（iPad・スマホ横・パソコン）・パソコンの操作（次へボタン・ドラッグ・Esc で戻る）・旧データの移行・オフライン）
+- `npm test` — 単体テスト（Vitest。出題ロジック・間隔反復・保存形式の移行・音声変化の①〜⑨・マーキング・会話チャンクの①〜④と段階解放・語の成り立ち（接頭辞・語根・接尾辞）・イメージリンクの採点・出題方法・全10,695問のスモークテスト・自由英単語・読み上げ（AI 音声の読み込み・覚えておく・失敗したらやり直す）・音声／文字入力の出し分け・反射版のタイマー・再出題・反射の判定・総合英語の教材検証・採点の正規化・キュー・日程・保存と再開・診断の集計・カナ解析・日付・例文の強調）
+- `npm run e2e` — 実際にアプリを操作する総合テスト（要 `npm run build`。クイズの流れ・時間切れ・スワイプで次へ・復習リスト・検索・スワイプバック・設定・バックアップ・モード切替・音声変化・会話チャンク・イメージリンク・反射版・総合英語（学習・再開・二重記録なし・答えの非表示・音声なし・辞典・診断・レポート）・自由英単語・AI 音声が読み込めないときの知らせ・音声と文字入力の設定・横画面（iPad・スマホ横・パソコン）・パソコンの操作（次へボタン・ドラッグ・Esc で戻る）・旧データの移行・オフライン）
 - `npm run check` — svelte-check による型チェック
 - `npm run test:firebase` — 同期の試験（Firestore エミュレーター・要 Java・要 `npm run build`。初回は `cd tests/firebase && npm i`）
 - `npm run validate:comprehensive` — 総合英語の教材の検証（manifest のハッシュと件数・6つの Schema・参照の整合性。`npm run data` でも実行し、エラーならビルドを止める）
@@ -20,7 +20,8 @@ iPhone 向けの英語クイズ PWA。個人利用。大学生が通学中に「
 
 `icons` / `shots` は Playwright（Chromium）を使う。グローバルに無ければ `npm i -D playwright && npx playwright install chromium`。
 
-デプロイ: GitHub Pages（https://inocozuchi.github.io/English-word-app/）。`npm run build` した `dist/` の中身を `gh-pages` ブランチに置く（`.nojekyll` を含める）。
+デプロイ: GitHub Pages（https://inocozuchi.github.io/English-word-app/）。`npm run build` のあと **`node scripts/deploy.mjs`**（`dist/` の中身を `gh-pages` ブランチに置いて push。`.nojekyll` を含める）。
+**前の版の `assets/` を残す**（前の sw.js に載っているファイルだけ）。消すと、新しい版が出た瞬間にまだ動いている前の版の画面が AI 音声の部品などを読めず、iPhone で「Importing a module script failed」になる（実際に起きた）。
 ほかの静的ホスティング（Cloudflare Pages など）でも `dist/` を置くだけで動く。
 `base: './'` なのでサブパスでも動く。
 
@@ -115,7 +116,7 @@ iPhone 向けの英語クイズ PWA。個人利用。大学生が通学中に「
 - 採点（`grade.ts`）: 大文字小文字・空白・文末の句読点・カーリー引用符・語中のカンマ・明示的な短縮形だけ正規化（否定・時制・単複・冠詞は無視しない）。
   一致しなければ誤答にせず、模範解答と語の違いを見せて自己採点（合っていた／あやしい／違った）。言い換えと会話の返答は最初から自己採点。自動と自己採点は別に記録（タグ self）。
   「聞こえた語を選ぶ：A / B」は選択肢のボタン。ヒントは1回（最初の文字と文字数）。
-- 音声（`core/tts.svelte.ts`。AI 音声は声が自動なら bf_emma。端末の声のときは en-NZ → en-GB → ほかの英語）: 0.75/1/1.25倍。聞き取りは答えるまで原稿・答えを見せない。
+- 音声（`core/tts.svelte.ts`。AI 音声・アメリカ英語の女性の声）: 0.75/1/1.25倍。聞き取りは答えるまで原稿・答えを見せない。
   「音声が使えない」は文字で確認し、聞き取りとしては記録しない（audioNA）。合成音声の限界を表示する。発音の自動採点・録音はしない。
 - 図解は `components/Visual.svelte` の1つのレンダラーで16種類すべて（文字のラベル必須・狭い画面は縦に積む・カナと訳は設定で切り替え・例文は折りたたみ）。答えを含む図は答えたあとだけ。
 - 会話は `components/Conversation.svelte`（定型ノード。複数の自然な返答も聞き返しも成功。聞き返すと相手は 0.75 倍で言い直す。途中のノードを保存）。読解は架空の資料で、答えたあと根拠の文に印。
@@ -203,10 +204,12 @@ src/
   置き場は `eigo/{SHA-256(コード)}`（目次 `{ver, keys}`）と `eigo/{…}/c/{保存キー~印~番号}`（gzip の Bytes、700KB ごと）。決まりは `firestore.rules`（一覧不可・64桁の16進だけ・版は+1だけ）。
   手順 `engine.ts` の `syncOnce`: 目次を読み、保存キーごとに中身が違えば読んでまとめ（`merge.ts`）、違えば置いて目次を版つきトランザクションで更新（重なったらやり直し）。まとめは `canonical`（キーを並べた JSON）で、どちらの端末でも同じ印になる。
   まとめ方: 学習記録は問題ごとに `last` が新しい方・日ごとは多い方・復習リストは合わせて片方で外れたものは外す・extra は中まで合わせて葉は新しい方。
-  設定は新しい方だが `audio/typing/selfGrade/theme/haptics/choiceKeys/spaceNext/ttsEngine/ttsVoice/ttsDevice` はこの端末のまま、自由英単語は合わせる（消した単語は `gone`）。報告は合わせる、総合英語のセッションは新しい方。中断したクイズは同期しない。
+  設定は新しい方だが `audio/typing/selfGrade/theme/haptics/choiceKeys/spaceNext/ttsVoice/ttsDevice` はこの端末のまま、自由英単語は合わせる（消した単語は `gone`）。報告は合わせる、総合英語のセッションは新しい方。中断したクイズは同期しない。
   保存のたびに `sync/touch.ts` の `touched(key)`（storage.ts の write・総合英語のセッション・報告）で時刻を残し、数秒後に同期。起動・戻ったとき・離れるとき・5分ごと。クイズ・学習（modal）の途中はしない。
   取り込んだら store を読み直し（`apply`）、`onPulled` で総合英語のセッションも読み直す。同期の途中にこの端末が書き換えた保存キーは上書きしない（次の同期でまとめる）。失敗したら30秒→2分→5分ごとにやり直す。ほかのタブの保存（storage イベント）も読み直す。試験は `tests/sync.test.ts` と `npm run test:firebase`（エミュレーター。`emulatorHost` で接続）。
-- オフライン: `scripts/vite-plugin-sw.ts` がビルド後に dist の全ファイルをプリキャッシュする `sw.js` を生成。キャッシュ優先、新版は次回起動から。
+- オフライン: `scripts/vite-plugin-sw.ts` がビルド後に dist の全ファイルをプリキャッシュする `sw.js` を生成（文法エラーならビルドを止める）。キャッシュ優先、新版は次回起動から。
+  **前の版のキャッシュを1つ残す**（`ety-*` は作った順に今の版と1つ前。AI 音声の `eigo-ai` も `__lazy-versions` に今と前の版のファイルを覚えて残す）。ナビゲーションは今の版のキャッシュの index.html。
+  AI 音声を使っている端末では、新しい版を入れるときに新しい版の AI 音声のファイルも先に入れる。新しい版が入ったら（controllerchange）、アプリを離れたとき（modal でなければ）に読み直す（`core/update.svelte.ts`）。
 - 出題:
   - `srs.ts` 簡易 Leitner（箱0〜5、間隔 0/1/3/7/16/35 日、まちがい・未回答で箱0）。
     優先度: 期限切れ×前回まちがい → 期限切れ → 未習（学習順）→ 期限前。1セッション内で同じ対象は1回、前回最後の問題を先頭にしない、同じまとまりをなるべく隣接させない。
@@ -231,25 +234,29 @@ src/
   `$effect` で `paused` を見るときは、早期 return より前に読んで依存に登録すること（過去にこれで一時停止が効かなかった）。
 - クイズのタッチ操作: 長押し（450ms。指が動いたら長押しにしない）の間だけ一時停止、解説中に左スワイプ（70px 以上かフリック）で次の問題へ。
   めくっている途中も入ってくるカードは押せて、押した選択肢はめくり終わったらすぐ回答にする（`pendingChoice`）。
-- **読み上げ（AI 音声）**: 入り口は `core/tts.svelte.ts`（`speak` / `stopSpeaking` / `canSpeak` / `prefetchSpeech`。どの画面もここを使う）。仕組みは `core/tts-core.ts`（UI に依存しない。tests/tts.test.ts）。
-  既定は **kokoro-js**（`onnx-community/Kokoro-82M-v1.0-ONNX`、`dtype: 'q8'` 約90MB、ブラウザの中で生成）。**読み込み・生成はすべて Web Worker**（`core/kokoro.worker.ts`、画面側は `core/kokoro-client.ts`。`vite.config.ts` の `worker.format: 'es'`）。
-  画面のスレッドで動かすと数秒固まるため（起動後の裏の読み込み・次の問題の先読み・試し聞きで画面が止まっていた）。Worker の中は1つずつ、押した読み上げ(prio 2) > 次の問題(1) > 全部を先に作る(0)。
-  **Worker で読めなければ画面のスレッドで読む**（iPhone の Safari で Worker の中の import() が「Importing a module script failed」になった）。その端末はそのビルドのあいだ最初から画面のスレッド（`eq.tts.mainOnly.v1` に `__BUILD__`）。
-  画面のスレッドのときは先読み（prefetch）をせず、全部を先に作るは1件ごとに休む。Worker の中では Safari のとき最初から1スレッド（入れ子の Worker を作らない）。診断に「Worker／画面のスレッド」と Worker の失敗の理由を出す。
-  新しい版が入って古い版のファイルが読めないとき（`vite:preloadError`・両方の読み込みがファイルの失敗）は `core/update.svelte.ts` の `requestReload` で1回だけ読み直す（クイズ・学習の途中ではなく、ホームなどに戻ったとき）。
-  読み上げを押し直したら、前の読み上げのまだ始まっていない生成は取り消す（`AbortSignal` → Worker に cancel。取り消しはエラーにしない）。始まった生成は止められないので、待つのは最大でその1つ分。
+- **読み上げ（AI 音声だけ）**: 入り口は `core/tts.svelte.ts`（`speak` / `stopSpeaking` / `canSpeak` / `prefetchSpeech`。どの画面もここを使う）。仕組みは `core/tts-core.ts`（UI に依存しない。tests/tts.test.ts）。
+  **端末の声（Web Speech）は使わない**（聞き取りにくいので、利用者の希望でなくした。設定の「声の種類」もない）。**kokoro-js**（`onnx-community/Kokoro-82M-v1.0-ONNX`、`dtype: 'q8'` 約90MB、ブラウザの中で生成）。
+  **読み込み・生成はすべて Web Worker**（`core/kokoro.worker.ts`、画面側は `core/kokoro-client.ts`。`vite.config.ts` の `worker.format: 'es'`）。画面のスレッドで動かすと数秒固まるため。
+  Worker の中は1つずつ、押した読み上げ(prio 2) > 次の問題(1) > 全部を先に作る(0)。Worker の中では Safari のとき最初から1スレッド（入れ子の Worker を作らない）。
+  **Worker で読めず画面のスレッドで読めた端末**は、そのビルドのあいだ最初から画面のスレッド（`eq.tts.mainOnly.v1` に `__BUILD__`。両方だめなときは覚えない）。画面のスレッドのときは先読みをせず、全部を先に作るは1件ごとに休む。
+  **失敗したら**（読み込み・生成・90秒進まない・生成60秒・無音）: エンジンを捨てて（`core.reset`）もう1回だけ試す。それでもだめなら `console.error('[tts] …')`、画面の上に短く知らせ（`tts.notice`、`TtsStatus` の `.tn`、5秒）、onend を呼ぶ。
+  失敗を覚えて AI 音声を止めることはしない（次に押したらまた読み込みから）。読み込んだあとに Worker が止まったら（`onDead`）作り直す。時間切れ・やめた読み込みは Worker を terminate。
+  あとから読む部分（`import()`）が undefined・失敗なら「AI 音声の部品を読み込めませんでした（…）」。両方の読み込みがファイルの失敗なら `requestReload`（ホームなどで1回だけ読み直す）。
+  原因だった不具合: 新しい版の Service Worker が前の版のキャッシュを消し、サーバーからも前の版のファイルが消えていたので、動いている前の版の画面が AI 音声の部品を読めなかった（上の「オフライン」と「デプロイ」）。
+  読み上げを押し直したら、前の読み上げのまだ始まっていない生成は取り消す（`AbortSignal` → Worker に cancel。取り消しはエラーにしない）。
   既定は WASM（安定。複数スレッドで失敗したら1スレッドでやり直す）。設定「計算のしかた」で WebGPU を試せる（作った音声が無音・NaN なら `audible` で失敗にし、その起動中は WASM に戻す）。声はアメリカ英語の女性だけ（af_heart 初期・af_bella・af_nicole・af_sarah。前の版の自動・イギリス英語・男性の声は af_heart に）。
-  速さは今までの rate をそのまま speed に。直近30件の音声をメモリに覚え、作った音声はすべて端末に保存（`core/tts-store.ts`、Cache API `eigo-tts-audio`、16bit。鍵は 声|速さ|英文）。総合英語は次の聞き取りを先に作る（読み込み済みのときだけ）。
-  設定「全部の音声を先に作る」: `QuizMode.speechTexts`（総合英語は聞き取り→単語→例文、イメージリンク、自由英単語）を順に作って保存（`pregenerateAll`。作ってある分は飛ばす・途中でやめられる・アプリを開いている間だけ）。
+  速さは rate をそのまま speed に。直近30件の音声をメモリに覚え、作った音声はすべて端末に保存（`core/tts-store.ts`、Cache API `eigo-tts-audio`、16bit。鍵は 声|速さ|英文）。総合英語は次の聞き取りを先に作る（読み込み済みのときだけ）。
+  設定「全部の音声を先に作る」: `QuizMode.speechTexts`（総合英語は聞き取り→単語→例文、イメージリンク、自由英単語）を順に作って保存（`pregenerateAll`。作ってある分は飛ばす・途中でやめられる・アプリを開いている間だけ。読み込めなければ止める）。
   初回はモデルをダウンロード（初めて読もうとしたとき、または設定の「先にダウンロード」）。その間、読み上げボタンは押せず進み具合の輪（`.tts-wait`）、画面のいちばん上に細い進み具合の線（`TtsStatus`。ほかの部品に重ならない）。
   モデルは transformers.js が Cache API（transformers-cache）、声は kokoro-voices に保存し、2回目からはダウンロードしない。保存済みなら起動の2.5秒後に裏で読み込む（`initTts`）。
   ONNX Runtime の wasm と .mjs はアプリと一緒に配り（既定の jsdelivr は使わない＝オフラインで動く）、Service Worker は最初からは入れず初めて使ったときに `eigo-ai` キャッシュへ（`LAZY`）。
   Service Worker が全レスポンスに COOP/COEP を付けて cross-origin isolated にする（wasm が複数スレッドで動く。外へは CORS の fetch だけなので require-corp でよい）。
-  失敗（読み込み・生成・90秒進まない・生成60秒）したら `console.error('[tts] …')` を出して端末の声（`core/speech-web.ts`＝Web Speech API）で読む。読み込みに失敗したらその起動中は端末の声（設定の「もう一度読み込む」でやり直し）。
-  iOS は `navigator.audioSession.type = 'playback'`（消音スイッチでも鳴る）。押した瞬間（`unlockAudio`）に AudioContext を resume して無音を1つ鳴らし、端末の声も空の読み上げで許可しておく（生成に数秒かかっても鳴らせる・予備の端末の声も鳴る）。
-  鳴らして 0.7 秒たっても AudioContext が running でなければ端末の声で読む。読み込み中は押したボタンに進み具合の輪、生成中は回る弧（`.tts-gen`）と上の線が流れる。
-  設定「音声の診断」（`runDiagnosis`）: 音を出す（ピッ）→ 端末の声 → 環境（スレッド・WebGPU）→ モデルの保存（大きさ）→ 読み込み → 音声を作る（秒・音の大きさ）→ 鳴らす を ✓/× で見せる。
-  設定（`ttsEngine/ttsVoice/ttsDevice`）は端末ごと。前の版の `ttsDevice: 'auto'` は WASM として読む。
+  iOS は `navigator.audioSession.type = 'playback'`（消音スイッチでも鳴る）。押した瞬間（`unlockAudio`）に AudioContext を resume して無音を1つ鳴らす（生成に数秒かかっても鳴らせる）。
+  鳴らして 0.8 秒たっても AudioContext が running でなければ、resume し直して最初から（2回目は AudioContext を作り直す）。それでもだめなら知らせる。閉じられた AudioContext は作り直し、画面に戻ったら resume。
+  読み込み中は押したボタンに進み具合の輪、生成中は回る弧（`.tts-gen`）と上の線が流れる。
+  設定「音声の診断」（`runDiagnosis`）: 音を出す（ピッ）→ 環境（スレッド・WebGPU）→ モデルの保存（大きさ）→ 読み込み（Worker／画面のスレッド・Worker の失敗の理由）→ 音声を作る（秒・音の大きさ）→ 鳴らす を ✓/× で見せる。
+  設定（`ttsVoice/ttsDevice`）は端末ごと。前の版の `ttsDevice: 'auto'` は WASM として読む。前の版の `ttsEngine` は読み捨てる。
+  試験: WebKit（Playwright の webkit）でも読み込み・生成・再生と「新しい版が出たあとの前の版の画面」を確かめた。
   `npm i` の `onnxruntime-node` が Linux で CUDA をダウンロードしようとして失敗するので `.npmrc` で止めている。
 - **正誤はすべて自動で判定する（自分で正誤を決める問題はない）**: `Settings.selfGrade` はいつも false（設定の項目もない）。言い換え・会話の返答・英作文・自己採点の練習問題・フラッシュカード・反射版の暗記カード・診断の自己採点の問題は出さない。
   入力の答えは大文字小文字・空白（すべて）・文末の句読点・カーリー引用符・短縮形を区別しない（`grade.ts` の `squash`・自由英単語の `normWord`）。一致しなければそのまま不正解（模範解答と違いを見せる）。「頭の中で」もなくした（前の版の設定は「入力する」）。
